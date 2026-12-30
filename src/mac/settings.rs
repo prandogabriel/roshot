@@ -321,7 +321,7 @@ impl Settings {
         let pane = Pane::new(WIDTH, height);
         pane.addSubview(&form::small(
             "Click a shortcut and press the new keys. Press Delete to remove it, or Escape to cancel.",
-            rect(MARGIN + 2.0, MARGIN, INNER - 4.0, 14.0),
+            rect(MARGIN, MARGIN, INNER, 14.0),
         ));
         let card = Card::new(rect(MARGIN, MARGIN + 24.0, INNER, list), ACTIONS.len());
         let mut rows = vec![];
@@ -344,12 +344,12 @@ impl Settings {
         pane.addSubview(&form::small(
             "To use the macOS shortcuts ⇧⌘3, ⇧⌘4 or ⇧⌘5 here, turn them off for macOS first: \
              in Keyboard settings, choose Keyboard Shortcuts, then Screenshots.",
-            rect(MARGIN + 2.0, y, INNER - 4.0, 28.0),
+            rect(MARGIN, y, INNER, 28.0),
         ));
         let keyboard = form::push("Open Keyboard Settings", self, sel!(openKeyboardSettings:));
-        keyboard.setFrameOrigin(rect(MARGIN, y + 42.0, 0.0, 0.0).origin);
+        form::place(&keyboard, MARGIN, y + 42.0);
         let restore = form::push("Restore Defaults", self, sel!(restoreShortcuts:));
-        restore.setFrameOrigin(rect(WIDTH - MARGIN - restore.frame().size.width, y + 42.0, 0.0, 0.0).origin);
+        form::place(&restore, WIDTH - MARGIN - form::visible_width(&restore), y + 42.0);
         pane.addSubview(&keyboard);
         pane.addSubview(&restore);
         (pane, height)

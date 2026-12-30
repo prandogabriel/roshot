@@ -224,7 +224,7 @@ impl Recorder {
         };
         ui::draw_text(&text, 13.0, &color, b);
         if self.can_clear() {
-            ui::draw_symbol("xmark.circle.fill", 12.0, &NSColor::tertiaryLabelColor(), self.clear_box());
+            ui::draw_symbol("xmark.circle.fill", 12.0, &NSColor::secondaryLabelColor(), self.clear_box());
         }
     }
 }

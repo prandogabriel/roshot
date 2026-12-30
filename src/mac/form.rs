@@ -81,12 +81,12 @@ impl Card {
         unsafe { msg_send![super(Self::alloc(mtm()).set_ivars(rows)), initWithFrame: frame] }
     }
 
-    /// Adds `view` at the right end of a row, vertically centred. Returns its left edge.
+    /// Adds `view` with its visible right edge at `right`, vertically centred in a row. Returns its left edge.
     pub fn trailing(&self, view: &NSView, row: usize, right: f64) -> f64 {
-        let (b, s) = (self.bounds().size, view.frame().size);
-        let h = b.height / (*self.ivars()).max(1) as f64;
-        let x = right - s.width;
-        view.setFrameOrigin(CGPoint::new(x, (h * row as f64 + (h - s.height) / 2.0).round()));
+        let h = self.bounds().size.height / (*self.ivars()).max(1) as f64;
+        let y = (h * row as f64 + (h - view.frame().size.height) / 2.0).round();
+        let x = right - visible_width(view);
+        place(view, x, y);
         self.addSubview(view);
         x
     }
@@ -96,8 +96,9 @@ impl Card {
     pub fn caption(&self, row: usize, x: f64, width: f64, title: &str, detail: &str) -> Caption {
         let h = self.bounds().size.height / (*self.ivars()).max(1) as f64;
         let c = Caption {
-            title: label(title, 13.0, rect(x, 0.0, width, 17.0)),
-            detail: small(detail, rect(x, 0.0, width, 14.0)),
+            // Labels draw their text a little to the right of their frame.
+            title: label(title, 13.0, rect(x - 2.0, 0.0, width, 17.0)),
+            detail: small(detail, rect(x - 2.0, 0.0, width, 14.0)),
             middle: h * (row as f64 + 0.5),
         };
         c.detail.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -153,6 +154,17 @@ pub fn push(title: &str, target: &AnyObject, action: Sel) -> Retained<NSButton> 
     let b = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(target), Some(action), mtm()) };
     b.sizeToFit();
     b
+}
+
+/// Moves a view so that what it draws starts at `x`. The frame of a push button reaches further, for its shadow.
+pub fn place(view: &NSView, x: f64, y: f64) {
+    let f = view.frame();
+    let shift = f.origin.x - view.alignmentRectForFrame(f).origin.x;
+    view.setFrameOrigin(CGPoint::new((x + shift).round(), y));
+}
+
+pub fn visible_width(view: &NSView) -> f64 {
+    view.alignmentRectForFrame(view.frame()).size.width
 }
 
 pub fn app_icon(frame: CGRect) -> Retained<NSImageView> {

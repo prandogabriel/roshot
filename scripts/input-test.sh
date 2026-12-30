@@ -92,7 +92,7 @@ screencapture -x "$out/15-settings-refused.png"
 check "a shortcut in use is refused" "$(stored shortcut.area)" control+option+0
 /tmp/input key:0 wait:200 key:53 wait:300
 check "a plain letter is refused" "$(stored shortcut.area)" control+option+0
-/tmp/input clickin:429,-166 wait:200 key:51 wait:300
+/tmp/input clickin:429,-210 wait:200 key:51 wait:300
 check "Delete clears" "$(stored shortcut.screen)" ""
 screencapture -x "$out/16-settings-recorded.png"
 /tmp/input key:13+cmd wait:800
@@ -128,5 +128,32 @@ after=$(pgrep -x openshot)
 screencapture -x "$out/17-reopened.png"
 check "a new process runs" "$([[ -n "$before" && -n "$after" && "$before" != "$after" ]] && echo yes)" yes
 check "and has confirmed the permission" "$(stored welcomed)" 1
+/tmp/input key:36 wait:800
+check "Return closes it" "$(kind)" UIElement
+osascript -e "tell application id \"$id\" to quit"
+sleep 1
+
+echo "Move the old Command-Shift setting over"
+defaults write $id useCommandShift -bool true
+open /Applications/OpenShot.app; sleep 2
+check "area" "$(stored shortcut.area)" shift+command+21
+check "old setting is gone" "$(stored useCommandShift)" default
+open /Applications/OpenShot.app; sleep 1.5
+/tmp/input clickin:270,50 wait:1000
+screencapture -x "$out/18-settings-macos-uses-them.png"
+/tmp/input clickin:460,-32 wait:300 key:13+cmd wait:800
+check "defaults are back" "$(stored shortcut.area)" default
+osascript -e "tell application id \"$id\" to quit"
+sleep 1
+
+echo "Without the screen permission"
+tccutil reset ScreenCapture $id >/dev/null
+open /Applications/OpenShot.app; sleep 2
+check "starts quietly" "$(kind)" UIElement
+/tmp/input key:21+opt+shift wait:1500
+screencapture -x "$out/19-no-permission.png"
+check "a shortcut opens the welcome window" "$(kind)" Foreground
+/tmp/input key:36 wait:4000
+screencapture -x "$out/20-system-settings.png"
 osascript -e "tell application id \"$id\" to quit"
 exit $failed

@@ -195,7 +195,7 @@ impl Welcome {
         mark.setFrameSize(CGSize::new(18.0, 18.0));
         let left = card.trailing(&mark, 0, left - 3.0);
         let x = PAD + 44.0;
-        let detail = "Needed to take screenshots. They stay on this Mac.";
+        let detail = "Nothing you capture leaves this Mac.";
         card.caption(0, x, left - x - 10.0, "Screen Recording", detail);
         pane.addSubview(&card);
 
@@ -229,7 +229,7 @@ impl Welcome {
             note(
                 "Turn on OpenShot in System Settings, under Screen & System Audio Recording. \
                  If this window does not notice, reopen OpenShot.",
-                286.0,
+                294.0,
                 28.0,
             );
             vec![button("Quit & Reopen", sel!(reopen:)), button("Open System Settings", sel!(allow:))]
@@ -237,12 +237,12 @@ impl Welcome {
         if let Some(main) = buttons.last() {
             main.setKeyEquivalent(&ns("\r"));
         }
-        let total: f64 = buttons.iter().map(|b| b.frame().size.width).sum::<f64>() + 12.0 * (buttons.len() - 1) as f64;
+        let total: f64 =
+            buttons.iter().map(|b| form::visible_width(b)).sum::<f64>() + 12.0 * (buttons.len() - 1) as f64;
         let mut x = ((WIDTH - total) / 2.0).round();
         for b in &buttons {
-            let s = b.frame().size;
-            b.setFrameOrigin(rect(x, HEIGHT - 24.0 - s.height, 0.0, 0.0).origin);
-            x += s.width + 12.0;
+            form::place(b, x, HEIGHT - 24.0 - b.frame().size.height);
+            x += form::visible_width(b) + 12.0;
         }
         pane
     }
@@ -256,7 +256,8 @@ fn relaunch() {
     let path = NSBundle::mainBundle().bundlePath().to_string();
     let id = std::process::id().to_string();
     prefs::set(prefs::WELCOMED, false);
-    match Command::new("/bin/sh").args(["-c", WAIT, "sh", &id, &path]).spawn() {
+    // `open` hands its environment on, and the app should start as if from the Finder.
+    match Command::new("/bin/sh").args(["-c", WAIT, "sh", &id, &path]).env_clear().spawn() {
         Ok(_) => NSApplication::sharedApplication(mtm()).terminate(None),
         Err(e) => super::hud::toast(&format!("Could not reopen OpenShot: {e}")),
     }
