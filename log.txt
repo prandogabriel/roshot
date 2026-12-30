@@ -1,0 +1,5 @@
+captured 1 display(s) in 129.369ms
+windows found: ["TextEdit"]
+IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver
+text: "\u{f8ff}TextEdit File\nEdit\nFormat View Window Help\n• 00\nOpenShot reads this text.\nInvoice 4821 for Acme\n₴ sample.txt v\n@Q00\nWed Dec 30 5:36PM"
+demo ok
