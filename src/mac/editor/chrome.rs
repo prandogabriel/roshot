@@ -64,6 +64,7 @@ pub struct Chrome {
     panel: Retained<NSScrollView>,
     fills: Vec<Retained<Button>>,
     own: Retained<Button>,
+    add: Retained<Button>,
     presets: Retained<NSPopUpButton>,
     delete: Retained<Button>,
     sliders: Vec<Retained<NSSlider>>,
@@ -160,10 +161,15 @@ impl DragHandle {
     }
 }
 
-fn pull_down(title: &str, frame: NSRect) -> Retained<NSPopUpButton> {
-    let p = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm()), frame, true);
+/// A menu in a soft capsule, like the button groups next to it.
+fn menu_button(pulls_down: bool, frame: NSRect, parent: &NSView) -> Retained<NSPopUpButton> {
+    let back = Capsule::new(frame);
+    parent.addSubview(&back);
+    let inner = rect(4.0, 0.0, frame.size.width - 8.0, frame.size.height);
+    let p = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm()), inner, pulls_down);
+    p.setBordered(false);
     p.setFont(Some(&NSFont::systemFontOfSize(12.0)));
-    p.addItemWithTitle(&ns(title));
+    back.addSubview(&p);
     p
 }
 
@@ -254,9 +260,8 @@ impl Canvas {
         let panel =
             NSScrollView::initWithFrame(NSScrollView::alloc(m), rect(-PANEL, FOOT, PANEL, size.height - BAR - FOOT));
         panel.setDrawsBackground(false);
-        panel.setHasVerticalScroller(true);
-        panel.setAutohidesScrollers(true);
-        panel.setScrollerStyle(NSScrollerStyle::Overlay);
+        // A permanent scroll bar, as with a mouse, would cover the last column. The cut edge shows there is more.
+        panel.setHasVerticalScroller(false);
         panel.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
         panel.setHidden(true);
         root.addSubview(&panel);
@@ -264,8 +269,8 @@ impl Canvas {
         let body = TopDown::new(rect(0.0, 0.0, PANEL, 100.0));
         let (left, wide) = (14.0, PANEL - 28.0);
         let mut y = 12.0;
-        let presets = pull_down("Presets", rect(left - 2.0, y, wide - 58.0, 26.0));
-        body.addSubview(&presets);
+        let presets = menu_button(true, rect(left - 1.0, y, wide - 62.0, 26.0), &body);
+        presets.addItemWithTitle(&ns("Presets"));
         let delete = self.button(
             Look::Tool("trash"),
             "Delete this preset",
@@ -321,7 +326,8 @@ impl Canvas {
         let own = self.button(blank(), "Your picture", at(3, y), sel!(pickFill:), OWN);
         body.addSubview(&own);
         fills.push(own.clone());
-        body.addSubview(&self.button(Look::Add, "Choose a picture", at(4, y), sel!(addPicture:), 0));
+        let add = self.button(Look::Add, "Choose a picture", at(4, y), sel!(addPicture:), 0);
+        body.addSubview(&add);
         y += cell + 10.0;
 
         heading("Plain colors", left, y, wide);
@@ -366,12 +372,7 @@ impl Canvas {
         }
         y += 84.0 + 4.0;
         heading("Ratio", left, y + 5.0, 60.0);
-        let ratio = NSPopUpButton::initWithFrame_pullsDown(
-            NSPopUpButton::alloc(m),
-            rect(left + wide - 104.0, y, 106.0, 26.0),
-            false,
-        );
-        ratio.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+        let ratio = menu_button(false, rect(left + wide - 100.0, y, 100.0, 26.0), &body);
         for (name, _) in RATIOS {
             ratio.addItemWithTitle(&ns(name));
         }
@@ -379,7 +380,6 @@ impl Canvas {
             ratio.setTarget(Some(self));
             ratio.setAction(Some(sel!(pickRatio:)));
         }
-        body.addSubview(&ratio);
         y += 26.0 + 14.0;
         body.setFrameSize(CGSize::new(PANEL, y));
         panel.setDocumentView(Some(&body));
@@ -395,6 +395,7 @@ impl Canvas {
             panel,
             fills,
             own,
+            add,
             presets,
             delete,
             sliders,
@@ -413,7 +414,8 @@ impl Canvas {
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMaxYMargin,
         );
         let y = (FOOT - CONTROL) / 2.0;
-        let zoom = pull_down("100%", rect(12.0, y + 1.0, 76.0, 26.0));
+        let zoom = menu_button(true, rect(12.0, y, 78.0, CONTROL), &foot);
+        zoom.addItemWithTitle(&ns("100%"));
         zoom.setToolTip(Some(&ns("Zoom")));
         zoom.setAccessibilityLabel(Some(&ns("Zoom")));
         if let Some(menu) = zoom.menu() {
@@ -423,7 +425,6 @@ impl Canvas {
                 menu.addItem(&self.item(title, sel!(pickZoom:), tag, key));
             }
         }
-        foot.addSubview(&zoom);
 
         let handle: Retained<DragHandle> = {
             let ivars = HandleIvars { canvas: Weak::from_retained(&self.retained()), down: Cell::new(None) };
@@ -485,6 +486,10 @@ impl Canvas {
         }
         let own = prefs::text(prefs::OWN_PICTURE).is_some();
         c.own.setHidden(!own);
+        // The add button closes the gap while there is no picture yet.
+        let mut place = c.own.frame();
+        place.origin.x += if own { place.size.width } else { 0.0 };
+        c.add.setFrame(place);
         for (slider, v) in c.sliders.iter().zip([frame.padding, frame.inset, frame.corners, frame.shadow]) {
             slider.setEnabled(frame.fill != Fill::None);
             if (slider.doubleValue() - v).abs() > 1e-6 {

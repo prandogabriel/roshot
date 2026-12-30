@@ -68,19 +68,19 @@ fn load(path: &str) -> Option<CFRetained<CGImage>> {
     resample(&image, (w * k).max(1.0) as usize, (h * k).max(1.0) as usize)
 }
 
-/// A strong blur: shrink to a few pixels, then grow in smooth steps.
+/// A strong blur. It works on a small copy, because no detail is left at the end anyway.
 fn blurred(image: &CGImage) -> Option<CFRetained<CGImage>> {
     let (w, h) = (CGImage::width(Some(image)) as f64, CGImage::height(Some(image)) as f64);
-    let at = |long: f64| {
-        let k = long / w.max(h);
-        ((w * k).round().max(2.0) as usize, (h * k).round().max(2.0) as usize)
-    };
-    let mut out = None;
-    for long in [160.0, 40.0, 14.0, 56.0, 220.0, 880.0] {
-        let (w, h) = at(long);
-        out = Some(resample(out.as_deref().unwrap_or(image), w, h)?);
-    }
-    out
+    let k = 256.0 / w.max(h);
+    let (w, h) = ((w * k).round().max(2.0) as usize, (h * k).round().max(2.0) as usize);
+    let mut px = vec![0u8; w * h * 4];
+    let info = CGImageAlphaInfo::NoneSkipLast.0;
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+    let ctx = unsafe { CGBitmapContextCreate(px.as_mut_ptr().cast(), w, h, 8, w * 4, space.as_deref(), info) }?;
+    CGContext::draw_image(Some(&ctx), rect(0.0, 0.0, w as f64, h as f64), Some(image));
+    blur(&mut px, w, h, 14);
+    let small = CGBitmapContextCreateImage(Some(&ctx))?;
+    resample(&small, w * 4, h * 4)
 }
 
 /// Fills `r` in the current flipped context.

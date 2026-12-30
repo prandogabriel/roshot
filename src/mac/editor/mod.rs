@@ -929,7 +929,9 @@ pub fn open(shot: Rc<Shot>) {
     let screen = NSScreen::mainScreen(m).map(|s| s.visibleFrame()).unwrap_or(rect(0.0, 0.0, 1280.0, 800.0));
     let (w, h) = shot.size_pt();
     let w = (w + 2.0 * PAD).clamp(MIN_WIDTH, (screen.size.width * 0.92).max(MIN_WIDTH));
-    let h = (h + 2.0 * PAD + BAR + FOOT).clamp(460.0, (screen.size.height * 0.92).max(460.0));
+    // Tall enough for the whole background panel, where the screen allows it.
+    let most = (screen.size.height * 0.92).max(460.0);
+    let h = (h + 2.0 * PAD + BAR + FOOT).clamp(most.min(640.0), most);
 
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable

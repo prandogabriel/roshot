@@ -526,6 +526,27 @@ impl History {
     }
 }
 
+/// Blurs four-byte pixels in place: three box passes each way, which come close to a Gaussian.
+pub fn blur(px: &mut [u8], w: usize, h: usize, radius: usize) {
+    // `n` pixels, `step` bytes apart. Beyond an end, the last pixel repeats.
+    let mut line = |start: usize, step: usize, n: usize| {
+        for c in 0..4 {
+            let old: Vec<u32> = (0..n).map(|i| px[start + i * step + c] as u32).collect();
+            let at = |i: isize| old[i.clamp(0, n as isize - 1) as usize];
+            let r = radius as isize;
+            let mut sum: u32 = (-r..=r).map(at).sum();
+            for i in 0..n {
+                px[start + i * step + c] = (sum / (2 * r as u32 + 1)) as u8;
+                sum = sum + at(i as isize + r + 1) - at(i as isize - r);
+            }
+        }
+    };
+    for _ in 0..3 {
+        (0..h).for_each(|y| line(y * w * 4, 4, w));
+        (0..w).for_each(|x| line(x * 4, w * 4, h));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -657,5 +678,19 @@ mod tests {
         for t in Tool::ALL {
             assert_eq!(Tool::from_key(t.info().2), Some(t));
         }
+    }
+
+    #[test]
+    fn blur_spreads_a_dot_and_keeps_flat_areas() {
+        let mut flat = vec![200u8; 9 * 7 * 4];
+        blur(&mut flat, 9, 7, 2);
+        assert!(flat.iter().all(|v| *v == 200));
+        let mut dot = vec![0u8; 9 * 9 * 4];
+        dot[(4 * 9 + 4) * 4] = 255;
+        blur(&mut dot, 9, 9, 1);
+        let at = |x: usize, y: usize| dot[(y * 9 + x) * 4];
+        assert!(at(4, 4) > at(5, 4) && at(5, 4) > 0 && at(4, 4) < 60);
+        assert_eq!(at(3, 4), at(5, 4));
+        assert_eq!(at(4, 3), at(4, 5));
     }
 }
