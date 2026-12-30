@@ -8,24 +8,14 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_core_foundation::CGRect;
-use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSURL};
-use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use super::capture::{self, Frozen};
 use super::overlay::{self, Picked};
 use super::shot::Shot;
 use super::util::*;
-use super::{demo, hotkeys, hud, prefs};
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Action {
-    Area,
-    Window,
-    Screen,
-    Text,
-    Repeat,
-}
+use super::{demo, hotkeys, hud, prefs, settings, tour, welcome};
+use crate::keys::{self, ACTIONS, Action};
 
 thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) };
@@ -35,11 +25,9 @@ thread_local! {
 
 struct Ivars {
     status: OnceCell<Retained<NSStatusItem>>,
-    toggles: RefCell<Vec<(&'static str, Retained<NSMenuItem>)>>,
-    shortcuts: RefCell<Vec<(char, Retained<NSMenuItem>)>>,
+    /// One menu item for each of [`ACTIONS`].
+    captures: RefCell<Vec<Retained<NSMenuItem>>>,
 }
-
-const LOGIN: &str = "login";
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -58,20 +46,25 @@ define_class!(
 
         // Opening the app again while it runs, for example from Spotlight, should visibly do something.
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
-        fn reopen(&self, _a: &NSApplication, windows: bool) -> bool {
-            if !windows && ensure_permission() {
-                welcome();
+        fn reopen(&self, _a: &NSApplication, _windows: bool) -> bool {
+            if !has_regular_window() {
+                if welcome::is_allowed() { settings::show(None) } else { welcome::show() }
             }
             true
         }
     }
 
     unsafe impl NSMenuDelegate for Delegate {
+        // Shortcuts, and the keyboard layout that names their keys, can change at any time.
         #[unsafe(method(menuNeedsUpdate:))]
         fn refresh(&self, _m: &NSMenu) {
-            for (key, item) in self.ivars().toggles.borrow().iter() {
-                let on = if *key == LOGIN { login_enabled() } else { prefs::get(key) };
-                item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+            for (item, info) in self.ivars().captures.borrow().iter().zip(ACTIONS) {
+                let (key, mods) = match prefs::shortcut(info.action) {
+                    Some(s) => (keys::menu_key(s.code, hotkeys::typed(s.code)), menu_mods(s.mods)),
+                    None => (None, NSEventModifierFlags::empty()),
+                };
+                item.setKeyEquivalent(&ns(&key.map(String::from).unwrap_or_default()));
+                item.setKeyEquivalentModifierMask(mods);
             }
         }
     }
@@ -79,50 +72,19 @@ define_class!(
     impl Delegate {
         #[unsafe(method(capture:))]
         fn capture(&self, item: &NSMenuItem) {
-            let action = match item.tag() {
-                0 => Action::Area,
-                1 => Action::Window,
-                2 => Action::Screen,
-                3 => Action::Text,
-                _ => Action::Repeat,
-            };
+            let Some(action) = ACTIONS.get(item.tag() as usize).map(|i| i.action) else { return };
             // Give the menu time to fade out of the picture.
             after(220, move || perform(action));
         }
 
-        #[unsafe(method(toggle:))]
-        fn toggle(&self, item: &NSMenuItem) {
-            let key = self.ivars().toggles.borrow().iter().find(|(_, i)| **i == *item).map(|(k, _)| *k);
-            match key {
-                Some(LOGIN) => toggle_login(),
-                Some(prefs::SYSTEM_KEYS) => {
-                    let on = !prefs::get(prefs::SYSTEM_KEYS);
-                    prefs::set(prefs::SYSTEM_KEYS, on);
-                    self.apply_shortcuts();
-                    if on {
-                        explain_system_keys();
-                    }
-                }
-                Some(k) => prefs::set(k, !prefs::get(k)),
-                None => {}
-            }
+        #[unsafe(method(openSettings:))]
+        fn open_settings(&self, _s: Option<&AnyObject>) {
+            settings::show(None);
         }
 
-        #[unsafe(method(chooseFolder:))]
-        fn choose_folder(&self, _s: Option<&AnyObject>) {
-            let panel = NSOpenPanel::openPanel(mtm());
-            panel.setCanChooseFiles(false);
-            panel.setCanChooseDirectories(true);
-            panel.setCanCreateDirectories(true);
-            panel.setPrompt(Some(&ns("Save Here")));
-            #[allow(deprecated)]
-            NSApplication::sharedApplication(mtm()).activateIgnoringOtherApps(true);
-            if panel.runModal() == NSModalResponseOK
-                && let Some(path) = panel.URL().and_then(|u| u.path())
-            {
-                prefs::set_save_dir(&path.to_string());
-                hud::toast(&format!("Screenshots will be saved to {path}"));
-            }
+        #[unsafe(method(openAbout:))]
+        fn open_about(&self, _s: Option<&AnyObject>) {
+            settings::show(Some(settings::Tab::About));
         }
 
         #[unsafe(method(openFolder:))]
@@ -138,74 +100,47 @@ impl Delegate {
     fn start(&self) {
         self.build_status_menu();
         build_main_menu();
+        prefs::migrate();
         hotkeys::install();
-        self.apply_shortcuts();
+        let registered = hotkeys::apply();
         if demo::requested() {
             return demo::run();
         }
-        if ensure_permission() && !prefs::get(prefs::WELCOMED) {
-            prefs::set(prefs::WELCOMED, true);
-            welcome();
+        if tour::requested() {
+            return tour::run();
         }
-    }
-
-    fn apply_shortcuts(&self) {
-        let command = prefs::get(prefs::SYSTEM_KEYS);
-        let ok = hotkeys::register(command);
-        let mods = NSEventModifierFlags::Shift
-            | if command { NSEventModifierFlags::Command } else { NSEventModifierFlags::Option };
-        for (key, item) in self.ivars().shortcuts.borrow().iter() {
-            item.setKeyEquivalent(&ns(&key.to_string()));
-            item.setKeyEquivalentModifierMask(mods);
-        }
-        if !ok {
+        if !registered {
             hud::toast("Another app is using one of the OpenShot shortcuts");
+        }
+        if !prefs::get(prefs::WELCOMED) {
+            welcome::show();
         }
     }
 
     fn build_status_menu(&self) {
         let menu = NSMenu::new(mtm());
         menu.setDelegate(Some(ProtocolObject::from_ref(self)));
-        let add = |title: &str, icon: Option<&str>, action: Sel| {
-            let item = menu_item(title, action, "");
+        let add = |title: &str, icon: &str, action: Sel, key: &str| {
+            let item = menu_item(title, action, key);
             unsafe { item.setTarget(Some(self)) };
-            if let Some(icon) = icon {
-                item.setImage(Some(&symbol(icon, title)));
-            }
+            item.setImage(Some(&symbol(icon, "")));
             menu.addItem(&item);
             item
         };
-        for (i, (title, icon, action)) in [
-            ("Capture Area", "rectangle.dashed", Action::Area),
-            ("Capture Window", "macwindow", Action::Window),
-            ("Capture Screen", "display", Action::Screen),
-            ("Copy Text from Screen", "text.viewfinder", Action::Text),
-            ("Repeat Last Area", "arrow.clockwise", Action::Repeat),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let item = add(title, Some(icon), sel!(capture:));
+        for (i, info) in ACTIONS.iter().enumerate() {
+            let item = add(info.title, info.icon, sel!(capture:), "");
             item.setTag(i as isize);
-            if let Some((_, key, _)) = hotkeys::KEYS.iter().find(|(a, ..)| *a == action) {
-                self.ivars().shortcuts.borrow_mut().push((*key, item));
-            }
+            // The key already follows the user's layout.
+            item.setAllowsAutomaticKeyEquivalentLocalization(false);
+            self.ivars().captures.borrow_mut().push(item);
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm()));
-        for (key, title) in [
-            (prefs::COPY, "Copy After Capture"),
-            (prefs::SOUND, "Play Sound"),
-            (LOGIN, "Open at Login"),
-            (prefs::SYSTEM_KEYS, "Use ⇧⌘ Shortcuts"),
-        ] {
-            let item = add(title, None, sel!(toggle:));
-            self.ivars().toggles.borrow_mut().push((key, item));
-        }
+        add("Open Screenshots Folder", "folder", sel!(openFolder:), "");
         menu.addItem(&NSMenuItem::separatorItem(mtm()));
-        add("Open Screenshots Folder", None, sel!(openFolder:));
-        add("Change Folder…", None, sel!(chooseFolder:));
-        menu.addItem(&NSMenuItem::separatorItem(mtm()));
-        menu.addItem(&menu_item("Quit OpenShot", sel!(terminate:), "q"));
+        add("Settings…", "gearshape", sel!(openSettings:), ",");
+        let quit = menu_item("Quit OpenShot", sel!(terminate:), "q");
+        quit.setImage(Some(&symbol("power", "")));
+        menu.addItem(&quit);
 
         let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSSquareStatusItemLength);
         if let Some(b) = status.button(mtm()) {
@@ -224,11 +159,34 @@ fn menu_item(title: &str, action: Sel, key: &str) -> Retained<NSMenuItem> {
     }
 }
 
-/// Only visible while the editor is open. Its items reach whichever view has focus.
+fn menu_mods(mods: keys::Mods) -> NSEventModifierFlags {
+    [
+        (keys::Mods::CONTROL, NSEventModifierFlags::Control),
+        (keys::Mods::OPTION, NSEventModifierFlags::Option),
+        (keys::Mods::SHIFT, NSEventModifierFlags::Shift),
+        (keys::Mods::COMMAND, NSEventModifierFlags::Command),
+    ]
+    .into_iter()
+    .filter(|m| mods.has(m.0))
+    .fold(NSEventModifierFlags::empty(), |all, m| all | m.1)
+}
+
+/// Only visible while a regular window is open. Its items reach whichever view has focus.
 fn build_main_menu() {
+    let separator = ("", sel!(self), "");
     let bar = NSMenu::new(mtm());
     for (title, items) in [
-        ("OpenShot", &[("Hide OpenShot", sel!(hide:), "h"), ("Quit OpenShot", sel!(terminate:), "q")][..]),
+        (
+            "OpenShot",
+            &[
+                ("About OpenShot", sel!(openAbout:), ""),
+                separator,
+                ("Settings…", sel!(openSettings:), ","),
+                separator,
+                ("Hide OpenShot", sel!(hide:), "h"),
+                ("Quit OpenShot", sel!(terminate:), "q"),
+            ][..],
+        ),
         ("File", &[("Save", sel!(saveDocument:), "s"), ("Close", sel!(performClose:), "w")][..]),
         (
             "Edit",
@@ -244,7 +202,8 @@ fn build_main_menu() {
     ] {
         let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm()), &ns(title));
         for (t, a, k) in items {
-            menu.addItem(&menu_item(t, *a, k));
+            let item = if t.is_empty() { NSMenuItem::separatorItem(mtm()) } else { menu_item(t, *a, k) };
+            menu.addItem(&item);
         }
         let holder = NSMenuItem::new(mtm());
         holder.setSubmenu(Some(&menu));
@@ -253,7 +212,7 @@ fn build_main_menu() {
     NSApplication::sharedApplication(mtm()).setMainMenu(Some(&bar));
 }
 
-/// Shows the app in the Dock and brings it forward, for the editor.
+/// Shows the app in the Dock and brings it forward, for windows such as the editor and the settings.
 pub fn activate() {
     let app = NSApplication::sharedApplication(mtm());
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
@@ -261,61 +220,20 @@ pub fn activate() {
     app.activateIgnoringOtherApps(true);
 }
 
-fn alert(title: &str, text: &str, buttons: &[&str]) -> bool {
-    #[allow(deprecated)]
-    NSApplication::sharedApplication(mtm()).activateIgnoringOtherApps(true);
-    let a = NSAlert::new(mtm());
-    a.setMessageText(&ns(title));
-    a.setInformativeText(&ns(text));
-    for b in buttons {
-        a.addButtonWithTitle(&ns(b));
-    }
-    a.runModal() == NSAlertFirstButtonReturn
+/// Whether a window with a title bar is open: the editor, the settings or the welcome window.
+fn has_regular_window() -> bool {
+    NSApplication::sharedApplication(mtm()).windows().iter().any(|w| {
+        w.styleMask().contains(NSWindowStyleMask::Titled)
+            && w.canBecomeMainWindow()
+            && (w.isVisible() || w.isMiniaturized())
+    })
 }
 
-fn welcome() {
-    let k = if prefs::get(prefs::SYSTEM_KEYS) { "⇧⌘" } else { "⌥⇧" };
-    hud::toast(&format!("OpenShot is in your menu bar. Press {k}4 to capture an area"));
-}
-
-fn ensure_permission() -> bool {
-    if CGPreflightScreenCaptureAccess() {
-        return true;
-    }
-    // Adds OpenShot to the list in System Settings, and the first time shows the system's own prompt.
-    CGRequestScreenCaptureAccess();
-    if alert(
-        "Allow OpenShot to see your screen",
-        "Turn on OpenShot under Privacy & Security, Screen & System Audio Recording. \
-         Then quit and open OpenShot again. Screenshots never leave your Mac.",
-        &["Open System Settings", "Later"],
-    ) {
-        open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
-    }
-    false
-}
-
-fn explain_system_keys() {
-    if alert(
-        "Turn off the macOS shortcuts first",
-        "macOS already uses ⇧⌘3, ⇧⌘4 and ⇧⌘5. In Keyboard settings, choose Keyboard Shortcuts, \
-         then Screenshots, and untick them so that OpenShot receives the keys.",
-        &["Open Keyboard Settings", "OK"],
-    ) {
-        open_url("x-apple.systempreferences:com.apple.Keyboard-Settings.extension");
-    }
-}
-
-fn login_enabled() -> bool {
-    unsafe { SMAppService::mainAppService().status() == SMAppServiceStatus::Enabled }
-}
-
-fn toggle_login() {
-    let service = unsafe { SMAppService::mainAppService() };
-    let result =
-        unsafe { if login_enabled() { service.unregisterAndReturnError() } else { service.registerAndReturnError() } };
-    if let Err(e) = result {
-        hud::toast(&e.localizedDescription().to_string());
+/// Undoes [`activate`] once the last regular window is gone. Call it after a window has closed, not while it is
+/// closing, for example through [`on_main`].
+pub fn deactivate_if_idle() {
+    if !has_regular_window() {
+        NSApplication::sharedApplication(mtm()).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     }
 }
 
@@ -340,8 +258,15 @@ fn screen_with(id: u32) -> Option<Retained<NSScreen>> {
 
 pub fn perform(action: Action) {
     // A second press while the first is still working would stack two overlays.
-    if BUSY.get() || overlay::is_open() || !ensure_permission() {
+    if BUSY.get() || overlay::is_open() {
         return;
+    }
+    if !welcome::is_allowed() {
+        return welcome::show();
+    }
+    // Trying the shortcut is what the welcome window asks for. Take it out of the picture first.
+    if welcome::close() {
+        return after(200, move || perform(action));
     }
     let here = current_display();
     let last = LAST_AREA.get();
@@ -419,11 +344,7 @@ fn deliver(shot: Rc<Shot>, screen: Option<Retained<NSScreen>>) {
 pub fn run() {
     let app = NSApplication::sharedApplication(mtm());
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    let delegate = Delegate::alloc(mtm()).set_ivars(Ivars {
-        status: OnceCell::new(),
-        toggles: RefCell::default(),
-        shortcuts: RefCell::default(),
-    });
+    let delegate = Delegate::alloc(mtm()).set_ivars(Ivars { status: OnceCell::new(), captures: RefCell::default() });
     let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     DELEGATE.with(|d| d.set(delegate).ok());

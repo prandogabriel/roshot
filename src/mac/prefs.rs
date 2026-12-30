@@ -1,14 +1,17 @@
 use std::path::PathBuf;
 
-use objc2_foundation::{NSHomeDirectory, NSUserDefaults};
+use objc2::rc::Retained;
+use objc2_foundation::{NSHomeDirectory, NSString, NSUserDefaults};
 
 use super::util::ns;
+use crate::keys::{self, ACTIONS, Action, Shortcut};
 
 pub const COPY: &str = "copyAfterCapture";
 pub const SOUND: &str = "playSound";
-pub const SYSTEM_KEYS: &str = "useCommandShift";
 pub const WELCOMED: &str = "welcomed";
 const DIR: &str = "saveFolder";
+/// Until 0.1 one switch moved all shortcuts to Command and Shift.
+const OLD_COMMAND_SHIFT: &str = "useCommandShift";
 
 fn default(key: &str) -> bool {
     matches!(key, COPY | SOUND)
@@ -33,4 +36,40 @@ pub fn save_dir() -> PathBuf {
 
 pub fn set_save_dir(path: &str) {
     unsafe { NSUserDefaults::standardUserDefaults().setObject_forKey(Some(&ns(path)), &ns(DIR)) };
+}
+
+fn shortcut_key(action: Action) -> Retained<NSString> {
+    ns(&format!("shortcut.{}", action.info().id))
+}
+
+pub fn shortcut(action: Action) -> Option<Shortcut> {
+    match NSUserDefaults::standardUserDefaults().stringForKey(&shortcut_key(action)) {
+        Some(s) => Shortcut::parse(&s.to_string()),
+        None => keys::default(action, false),
+    }
+}
+
+/// `None` is stored as an empty text, to tell a removed shortcut from one that was never changed.
+pub fn set_shortcut(action: Action, s: Option<Shortcut>) {
+    let text = ns(&s.map(Shortcut::store).unwrap_or_default());
+    unsafe { NSUserDefaults::standardUserDefaults().setObject_forKey(Some(&text), &shortcut_key(action)) };
+}
+
+pub fn restore_shortcuts() {
+    for i in ACTIONS {
+        NSUserDefaults::standardUserDefaults().removeObjectForKey(&shortcut_key(i.action));
+    }
+}
+
+/// Carries settings of earlier versions over.
+pub fn migrate() {
+    let d = NSUserDefaults::standardUserDefaults();
+    if d.boolForKey(&ns(OLD_COMMAND_SHIFT)) {
+        for i in ACTIONS.iter().filter(|i| d.objectForKey(&shortcut_key(i.action)).is_none()) {
+            if let Some(s) = keys::default(i.action, true) {
+                set_shortcut(i.action, Some(s));
+            }
+        }
+    }
+    d.removeObjectForKey(&ns(OLD_COMMAND_SHIFT));
 }
