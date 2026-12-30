@@ -356,17 +356,24 @@ fn samples(buffer: &CMSampleBuffer) -> Option<Vec<Frame>> {
         && format.mBitsPerChannel == 32;
     // Both sources are asked for exactly this.
     if !floats || format.mSampleRate != RATE as f64 {
-        eprintln!("unexpected sound format {format:?}");
         return None;
     }
     let mut list =
         List { count: 0, buffers: [AudioBuffer { mNumberChannels: 0, mDataByteSize: 0, mData: null_mut() }; MOST] };
     let mut block = null_mut();
+    // The size has to be exact: the call that fills the list refuses a larger one too.
+    let mut size = 0;
+    let status = unsafe {
+        buffer.audio_buffer_list_with_retained_block_buffer(&mut size, null_mut(), 0, None, None, 0, null_mut())
+    };
+    if status != 0 || size > size_of::<List>() {
+        return None;
+    }
     let status = unsafe {
         buffer.audio_buffer_list_with_retained_block_buffer(
             null_mut(),
             (&raw mut list).cast(),
-            size_of::<List>(),
+            size,
             None,
             None,
             0,
@@ -376,7 +383,6 @@ fn samples(buffer: &CMSampleBuffer) -> Option<Vec<Frame>> {
     // Owns the memory that the list points into.
     let _block = NonNull::new(block).map(|b| unsafe { CFRetained::from_raw(b) });
     if status != 0 {
-        eprintln!("could not read sound: {status}");
         return None;
     }
     // One entry per channel: its values, and how far apart they are.

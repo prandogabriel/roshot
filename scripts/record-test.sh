@@ -13,7 +13,7 @@ check() { if [[ "$2" == yes ]]; then echo "ok    $1"; else echo "FAIL  $1"; fail
 is() { python3 -I -c 'import sys; print("yes" if eval(sys.argv[1]) else "no")' "$1"; }
 newest() { ls -t "$HOME"/Pictures/*/*Recording*.mp4 2>/dev/null | head -1; }
 # Describes the newest recording as shell variables.
-look() { local f; f=$(newest); grep -E 'recorded|sound' /tmp/app.log | uniq -c | tail -4; cp "$f" "$out/$1.mp4"; line=$(/tmp/inspect "$f"); echo "      $1: $line, $(du -k "$f" | cut -f1) KB"; eval "$line"; }
+look() { local f; f=$(newest); grep recorded /tmp/app.log | tail -1; cp "$f" "$out/$1.mp4"; line=$(/tmp/inspect "$f"); echo "      $1: $line, $(du -k "$f" | cut -f1) KB"; eval "$line"; }
 count() { ls "$HOME"/Pictures/*/*Recording*.mp4 2>/dev/null | wc -l | tr -d ' '; }
 
 python3 -I - <<'P'
@@ -60,6 +60,18 @@ osascript -e 'tell application "System Events" to get name of first process whos
 look microphone
 check "size of the screen" "$([[ "$size" == 1024x768 ]] && echo yes)"
 check "the microphone heard the tone" "$(is "$tracks == 1 and 2.5 < $loud < 3.5 and abs($pitch - 440) < 5")"
+
+echo "Both sounds, with a pause that leaves out the second tone"
+setup true true
+/tmp/input key:28+opt+shift wait:900 key:36 wait:2000
+afplay /tmp/tone.wav
+/tmp/input click:503,646 wait:400
+screencapture -x "$out/24-paused.png"
+afplay /tmp/tone.wav
+/tmp/input click:503,646 wait:1500 key:28+opt+shift wait:2500
+look both
+check "the pause is left out" "$(is "4 < $seconds < 8.5 and abs($seconds - $sound) < 0.2")"
+check "one tone, from both sources" "$(is "$tracks == 1 and 2.5 < $loud < 3.6 and abs($pitch - 440) < 5 and $peak > 0.4")"
 
 echo "No sound, nothing moving"
 setup false false
