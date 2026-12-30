@@ -72,6 +72,12 @@ screencapture -x "$out/14-hover.png"
 /tmp/input swipe:130,640 wait:600
 check "one card less after the swipe" "$(/tmp/input count:26)" "$((before - 1))"
 
+echo "Pin, resize by a corner, Escape closes"
+/tmp/input key:21+opt+shift wait:900 drag:300,60,500,160 wait:1200 move:130,640 wait:400 click:41,668 wait:600
+/tmp/input drag:607,412,707,462 wait:300
+screencapture -x "$out/15-pin.png"
+echo "pinned: $(/tmp/input count:3), after Escape: $(/tmp/input key:53 wait:300 count:3)"
+
 echo "Copy text"
 /tmp/input key:22+opt+shift wait:900 drag:82,80,300,107 wait:3000
 check "recognized text" "$(pbpaste | tail -1)" "Invoice 4821 for Acme"
