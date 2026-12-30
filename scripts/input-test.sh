@@ -75,6 +75,32 @@ check "the padding slider changes it ($wider)" "$([[ "$wider" == *x* && "$wider"
 check "one undo takes the slider back" "$(copied)" "$framed"
 /tmp/input key:6+cmd wait:400
 check "the next undo removes the background" "$(copied)" 661x433
+
+echo "Presets, drag out, save as, zoom"
+presets() { sleep 0.5; defaults read io.github.prandogabriel.roshot presets 2>/dev/null | cut -f1; }
+/tmp/input clickin:116,181 wait:400 clickin:204,77 wait:900 key:4 key:34 wait:200
+screencapture -x "$out/10d-preset.png"
+/tmp/input key:36 wait:600
+check "a preset is saved" "$(presets)" hi
+/tmp/input clickin:174,77 wait:400
+check "and deleted" "$(presets)" ""
+/tmp/input key:6+cmd wait:400
+rm -f "$HOME/Desktop"/Roshot*.png
+/tmp/input drag:512,648,960,400 wait:2000
+screencapture -x "$out/10e-dragged.png"
+check "the handle drops a file on the desktop" "$(size "$(ls "$HOME/Desktop"/*.png 2>/dev/null | head -1)")" 661x433
+rm -f "$HOME/Desktop"/Roshot*.png
+/tmp/input clickin:400,-300 key:1+cmd+shift wait:2000
+screencapture -x "$out/10f-save-as.png"
+/tmp/input key:36 wait:1500
+check "save as writes the file" "$(size "$(newest)")" 661x433
+/tmp/input clickin:50,-23 wait:700
+screencapture -x "$out/10g-zoom-menu.png"
+/tmp/input key:125 key:125 key:125 key:125 key:36 wait:600
+screencapture -x "$out/10h-zoomed.png"
+/tmp/input key:29+cmd wait:300 clickin:674,-23 wait:900
+screencapture -x "$out/10i-share.png"
+/tmp/input key:53 wait:400
 /tmp/input key:13+cmd wait:800
 
 echo "Shift locks to a square, a swipe dismisses"
