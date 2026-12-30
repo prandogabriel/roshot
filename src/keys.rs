@@ -10,6 +10,8 @@ pub enum Action {
     Screen,
     Text,
     Repeat,
+    RecordArea,
+    RecordScreen,
 }
 
 pub struct Info {
@@ -30,6 +32,14 @@ pub const ACTIONS: &[Info] = &[
     Info { action: Action::Screen, id: "screen", title: "Capture Screen", icon: "display", key: Some(20) },
     Info { action: Action::Text, id: "text", title: "Copy Text from Screen", icon: "text.viewfinder", key: Some(22) },
     Info { action: Action::Repeat, id: "repeat", title: "Repeat Last Area", icon: "arrow.clockwise", key: None },
+    Info { action: Action::RecordArea, id: "recordArea", title: "Record Area", icon: "record.circle", key: Some(26) },
+    Info {
+        action: Action::RecordScreen,
+        id: "recordScreen",
+        title: "Record Screen",
+        icon: "menubar.dock.rectangle.badge.record",
+        key: Some(28),
+    },
 ];
 
 impl Action {

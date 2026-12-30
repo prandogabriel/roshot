@@ -39,11 +39,11 @@ pub struct Frozen {
 
 type Reply<T> = Box<dyn FnOnce(Result<T, String>)>;
 
-fn message(e: *mut NSError) -> String {
+pub fn message(e: *mut NSError) -> String {
     unsafe { e.as_ref() }.map_or("Screen capture failed".into(), |e| e.localizedDescription().to_string())
 }
 
-fn content(done: impl FnOnce(Result<Retained<SCShareableContent>, String>) + 'static) {
+pub fn content(done: impl FnOnce(Result<Retained<SCShareableContent>, String>) + 'static) {
     let done = Cell::new(Some(Carry::new(done)));
     let block = RcBlock::new(move |c: *mut SCShareableContent, e: *mut NSError| {
         let Some(done) = done.take() else { return };
