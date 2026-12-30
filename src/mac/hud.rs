@@ -5,15 +5,16 @@ use std::rc::Rc;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_core_foundation::{CGPoint, CGSize};
-use objc2_foundation::{NSArray, NSObjectProtocol, NSRect, NSURL};
-use objc2_quartz_core::{CALayer, kCAGravityResizeAspect};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSArray, NSObjectProtocol, NSURL};
+use objc2_quartz_core::*;
 
 use super::capture::HUD_LEVEL;
 use super::overlay::KeyPanel;
 use super::shot::{Shot, copy_text, ns_image};
+use super::ui::{self, Button, Look};
 use super::util::*;
 use super::{editor, ocr};
 
@@ -27,6 +28,11 @@ thread_local! {
 const MAX_PREVIEWS: usize = 4;
 const WIDTH: f64 = 224.0;
 const HEIGHT: f64 = 148.0;
+/// From the edge of the screen, and between stacked cards.
+const EDGE: f64 = 20.0;
+const BETWEEN: f64 = 12.0;
+/// How far a card travels when it comes and goes. Short, so it never shows on a display to the left.
+const TRAVEL: f64 = 90.0;
 
 const COPY: isize = 0;
 const SAVE: isize = 1;
@@ -35,25 +41,119 @@ const PIN: isize = 3;
 const TEXT: isize = 4;
 const CLOSE: isize = 5;
 
-define_class!(
-    /// A button that reacts to the first click even though its panel is not active.
-    #[unsafe(super(NSButton, NSControl, NSView, NSResponder, objc2_foundation::NSObject))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotHudButton"]
-    struct HudButton;
+/// Fades a view in and out. A newer fade takes over from one that is still running.
+struct Fader {
+    view: Retained<NSView>,
+    turn: Rc<Cell<u64>>,
+}
 
-    impl HudButton {
-        #[unsafe(method(acceptsFirstMouse:))]
-        fn accepts_first_mouse(&self, _e: Option<&NSEvent>) -> bool {
-            true
-        }
+impl Fader {
+    /// The view starts hidden, so that invisible buttons cannot be clicked.
+    fn new(view: Retained<NSView>) -> Self {
+        view.setHidden(true);
+        view.setAlphaValue(0.0);
+        Self { view, turn: Rc::default() }
     }
-);
+
+    fn show(&self, on: bool) {
+        let turn = next(&self.turn);
+        let (from, to) = (self.view.alphaValue(), if on { 1.0 } else { 0.0 });
+        if on {
+            self.view.setHidden(false);
+        }
+        let (view, now) = (self.view.clone(), self.turn.clone());
+        let (view2, now2) = (view.clone(), now.clone());
+        ui::animate(
+            move |t| {
+                if now.get() == turn {
+                    view.setAlphaValue(from + (to - from) * t);
+                }
+            },
+            move || {
+                if now2.get() == turn {
+                    view2.setHidden(!on);
+                }
+            },
+        );
+    }
+}
+
+fn next(turn: &Cell<u64>) -> u64 {
+    turn.set(turn.get() + 1);
+    turn.get()
+}
+
+/// Moves and fades a window. Like [`Fader`], only the newest move of a window runs, and only it calls `done`.
+fn glide(panel: &Retained<KeyPanel>, turns: &Rc<Cell<u64>>, to: CGPoint, alpha: f64, done: impl FnOnce() + 'static) {
+    let turn = next(turns);
+    let (from, a0) = (panel.frame().origin, panel.alphaValue());
+    let (panel, now, now2) = (panel.clone(), turns.clone(), turns.clone());
+    ui::animate(
+        move |t| {
+            if now.get() == turn {
+                panel.setFrameOrigin(CGPoint::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t));
+                panel.setAlphaValue(a0 + (alpha - a0) * t);
+            }
+        },
+        move || {
+            if now2.get() == turn {
+                done();
+            }
+        },
+    );
+}
+
+fn tracking(view: &NSView) {
+    let area = unsafe {
+        NSTrackingArea::initWithRect_options_owner_userInfo(
+            NSTrackingArea::alloc(),
+            rect(0.0, 0.0, 0.0, 0.0),
+            NSTrackingAreaOptions::MouseEnteredAndExited
+                | NSTrackingAreaOptions::ActiveAlways
+                | NSTrackingAreaOptions::InVisibleRect,
+            Some(view),
+            None,
+        )
+    };
+    view.addTrackingArea(&area);
+}
+
+fn plain_view(frame: CGRect) -> Retained<NSView> {
+    let v = NSView::initWithFrame(NSView::alloc(mtm()), frame);
+    v.setWantsLayer(true);
+    v
+}
+
+fn picture_layer(shot: &Shot, frame: CGRect) -> Retained<CALayer> {
+    let l = CALayer::new();
+    l.setFrame(frame);
+    l.setContentsGravity(unsafe { kCAGravityResize });
+    l.setMinificationFilter(unsafe { kCAFilterTrilinear });
+    let image: &AnyObject = shot.image.as_ref();
+    unsafe { l.setContents(Some(image)) };
+    l
+}
+
+/// Rounds a view and gives it a hairline that separates it from a background of the same colour.
+fn round(view: &NSView, radius: f64) {
+    view.setWantsLayer(true);
+    if let Some(l) = view.layer() {
+        l.setCornerRadius(radius);
+        l.setCornerCurve(unsafe { kCACornerCurveContinuous });
+        l.setMasksToBounds(true);
+        l.setBorderWidth(1.0);
+        l.setBorderColor(Some(&NSColor::colorWithWhite_alpha(1.0, 0.25).CGColor()));
+    }
+}
 
 struct PreviewIvars {
     shot: Rc<Shot>,
-    controls: Retained<NSView>,
+    controls: Fader,
     down: Cell<Option<CGPoint>>,
+    turns: Rc<Cell<u64>>,
+    /// How far two fingers have pulled the card to the right, so negative on the way out.
+    swipe: Cell<f64>,
+    gone: Cell<bool>,
 }
 
 define_class!(
@@ -87,12 +187,12 @@ define_class!(
 
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _e: &NSEvent) {
-            self.ivars().controls.setHidden(false);
+            self.ivars().controls.show(true);
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _e: &NSEvent) {
-            self.ivars().controls.setHidden(true);
+            self.ivars().controls.show(false);
         }
 
         #[unsafe(method(mouseDown:))]
@@ -114,6 +214,11 @@ define_class!(
             }
         }
 
+        #[unsafe(method(scrollWheel:))]
+        fn scroll(&self, e: &NSEvent) {
+            self.swipe(e);
+        }
+
         #[unsafe(method(pressed:))]
         fn pressed(&self, sender: &NSButton) {
             self.act(sender.tag());
@@ -124,80 +229,69 @@ define_class!(
 impl PreviewView {
     fn new(shot: Rc<Shot>) -> Retained<Self> {
         let frame = rect(0.0, 0.0, WIDTH, HEIGHT);
-        let controls = NSView::initWithFrame(NSView::alloc(mtm()), frame);
-        controls.setHidden(true);
-        let ivars = PreviewIvars { shot, controls, down: Cell::new(None) };
+        let controls = plain_view(frame);
+        // White buttons with dark icons on a dark blur read well on any picture, in light and dark mode.
+        ui::pin_appearance(&controls, false);
+        let ivars = PreviewIvars {
+            shot: shot.clone(),
+            controls: Fader::new(controls.clone()),
+            down: Cell::new(None),
+            turns: Rc::default(),
+            swipe: Cell::new(0.0),
+            gone: Cell::new(false),
+        };
         let this: Retained<Self> =
             unsafe { msg_send![super(Self::alloc(mtm()).set_ivars(ivars)), initWithFrame: frame] };
-        let iv = this.ivars();
-
-        this.setWantsLayer(true);
-        if let Some(layer) = this.layer() {
-            layer.setCornerRadius(12.0);
-            layer.setMasksToBounds(true);
-            layer.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.13, 1.0).CGColor()));
-            layer.setBorderWidth(1.0);
-            layer.setBorderColor(Some(&NSColor::colorWithWhite_alpha(1.0, 0.22).CGColor()));
-            let picture = CALayer::new();
-            picture.setFrame(rect(5.0, 5.0, WIDTH - 10.0, HEIGHT - 10.0));
-            picture.setContentsGravity(unsafe { kCAGravityResizeAspect });
-            picture.setMinificationFilter(unsafe { objc2_quartz_core::kCAFilterTrilinear });
-            let image: &AnyObject = iv.shot.image.as_ref();
-            unsafe { picture.setContents(Some(image)) };
-            layer.addSublayer(&picture);
+        round(&this, ui::CARD_RADIUS);
+        if let Some(l) = this.layer() {
+            l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.13, 1.0).CGColor()));
         }
 
-        let c = &iv.controls;
-        c.setWantsLayer(true);
-        if let Some(l) = c.layer() {
-            l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.5).CGColor()));
+        let (w, h) = shot.size_pt();
+        let fill = (WIDTH / w).max(HEIGHT / h);
+        let whole = ((WIDTH - 16.0) / w).min((HEIGHT - 16.0) / h);
+        let centred = |k: f64| rect((WIDTH - w * k) / 2.0, (HEIGHT - h * k) / 2.0, w * k, h * k);
+        let picture = plain_view(frame);
+        if let Some(l) = picture.layer() {
+            l.addSublayer(&picture_layer(&shot, centred(fill)));
         }
+        this.addSubview(&picture);
+        // Filling the card is nicest, but would cut most of a long strip and blow up a tiny shot. Those are
+        // shown whole on a blurred copy of themselves.
+        if whole / fill < 0.45 || fill > 1.6 {
+            this.addSubview(&blur(frame));
+            let front = plain_view(frame);
+            if let Some(l) = front.layer() {
+                let picture = picture_layer(&shot, centred(whole.min(1.0)));
+                picture.setCornerRadius(4.0);
+                picture.setMasksToBounds(true);
+                l.addSublayer(&picture);
+            }
+            this.addSubview(&front);
+        }
+
+        controls.addSubview(&blur(frame));
+        let shade = plain_view(frame);
+        if let Some(l) = shade.layer() {
+            l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.2).CGColor()));
+        }
+        controls.addSubview(&shade);
         let (mid, w) = (WIDTH / 2.0, 84.0);
-        this.add_button("Copy", None, COPY, rect(mid - w / 2.0, HEIGHT / 2.0 + 4.0, w, 28.0));
-        this.add_button("Save", None, SAVE, rect(mid - w / 2.0, HEIGHT / 2.0 - 32.0, w, 28.0));
         let (r, t) = (WIDTH - 34.0, HEIGHT - 34.0);
-        this.add_button("Close", Some("xmark"), CLOSE, rect(8.0, t, 26.0, 26.0));
-        this.add_button("Annotate", Some("pencil"), EDIT, rect(r, t, 26.0, 26.0));
-        this.add_button("Pin to screen", Some("pin.fill"), PIN, rect(8.0, 8.0, 26.0, 26.0));
-        this.add_button("Copy text", Some("text.viewfinder"), TEXT, rect(r, 8.0, 26.0, 26.0));
-        this.addSubview(c);
-
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                frame,
-                NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::ActiveAlways,
-                Some(&this),
-                None,
-            )
-        };
-        this.addTrackingArea(&area);
+        let title = || Look::Title { accent: false };
+        for (look, label, tag, frame) in [
+            (title(), "Copy", COPY, rect(mid - w / 2.0, HEIGHT / 2.0 + 4.0, w, ui::CONTROL)),
+            (title(), "Save", SAVE, rect(mid - w / 2.0, HEIGHT / 2.0 - 32.0, w, ui::CONTROL)),
+            (Look::Round("xmark"), "Close", CLOSE, rect(8.0, t, 26.0, 26.0)),
+            (Look::Round("pencil"), "Annotate", EDIT, rect(r, t, 26.0, 26.0)),
+            (Look::Round("pin.fill"), "Pin to screen", PIN, rect(8.0, 8.0, 26.0, 26.0)),
+            (Look::Round("text.viewfinder"), "Copy text", TEXT, rect(r, 8.0, 26.0, 26.0)),
+        ] {
+            controls.addSubview(&Button::new(look, label, frame, &this, sel!(pressed:), tag));
+        }
+        this.addSubview(&controls);
+        tracking(&this);
         this
-    }
-
-    fn add_button(&self, title: &str, icon: Option<&str>, tag: isize, frame: NSRect) {
-        let b: Retained<HudButton> =
-            unsafe { msg_send![super(HudButton::alloc(mtm()).set_ivars(())), initWithFrame: frame] };
-        b.setBordered(false);
-        b.setTitle(&ns(if icon.is_some() { "" } else { title }));
-        if let Some(icon) = icon {
-            b.setImage(Some(&symbol(icon, title)));
-            b.setImagePosition(NSCellImagePosition::ImageOnly);
-        }
-        b.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightMedium })));
-        b.setContentTintColor(Some(&NSColor::colorWithWhite_alpha(0.1, 1.0)));
-        b.setToolTip(Some(&ns(title)));
-        b.setWantsLayer(true);
-        if let Some(l) = b.layer() {
-            l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(1.0, 0.92).CGColor()));
-            l.setCornerRadius(frame.size.height / 2.0);
-        }
-        b.setTag(tag);
-        unsafe {
-            b.setTarget(Some(self));
-            b.setAction(Some(sel!(pressed:)));
-        }
-        self.ivars().controls.addSubview(&b);
     }
 
     fn act(&self, tag: isize) {
@@ -233,140 +327,290 @@ impl PreviewView {
         );
     }
 
-    fn dismiss(&self) {
-        if let Some(w) = self.window() {
-            remove(&PREVIEWS, &w);
-            layout();
+    /// Two fingers to the left push the card off the screen.
+    fn swipe(&self, e: &NSEvent) {
+        let iv = self.ivars();
+        let Some(w) = self.window().filter(|_| !iv.gone.get()) else { return };
+        let phase = e.phase();
+        if phase.intersects(NSEventPhase::Ended | NSEventPhase::Cancelled) {
+            iv.swipe.set(0.0);
+            return layout();
         }
+        if phase.contains(NSEventPhase::Began) {
+            iv.swipe.set(0.0);
+        }
+        // A mouse wheel and the glide after the fingers have left have no phase.
+        let (dx, dy) = (e.scrollingDeltaX(), e.scrollingDeltaY());
+        if phase.is_empty() || dx.abs() <= dy.abs() {
+            return;
+        }
+        // Follow the fingers, whichever way the system scrolls.
+        iv.swipe.set(iv.swipe.get() + if e.isDirectionInvertedFromDevice() { dx } else { -dx });
+        let pull = iv.swipe.get();
+        if pull < -60.0 {
+            return self.dismiss();
+        }
+        let shift = if pull > 0.0 { pull * 0.15 } else { pull };
+        next(&iv.turns);
+        w.setFrameOrigin(CGPoint::new(corner(&w).x + shift, w.frame().origin.y));
+        w.setAlphaValue(1.0 + shift.min(0.0) / 120.0);
+    }
+
+    /// Slides out to the left while the other cards close the gap.
+    fn dismiss(&self) {
+        let iv = self.ivars();
+        let Some(w) = self.window() else { return };
+        if iv.gone.replace(true) {
+            return;
+        }
+        w.setIgnoresMouseEvents(true);
+        for panel in take_out(&PREVIEWS, &w) {
+            let o = panel.frame().origin;
+            let to = CGPoint::new(o.x.min(corner(&w).x - TRAVEL), o.y);
+            let last = panel.clone();
+            glide(&panel, &iv.turns, to, 0.0, move || {
+                last.orderOut(None);
+                on_main(move || drop(last));
+            });
+        }
+        layout();
     }
 }
 
-/// Hides now, frees after the current event handler has returned.
-fn remove(list: &'static std::thread::LocalKey<RefCell<Vec<Retained<KeyPanel>>>>, window: &NSWindow) {
-    window.orderOut(None);
-    let gone: Vec<_> = list.with_borrow_mut(|l| {
+/// A dark blur of what lies under it in the same window.
+fn blur(frame: CGRect) -> Retained<NSVisualEffectView> {
+    let v = ui::glass(frame, NSVisualEffectMaterial::HUDWindow);
+    v.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
+    ui::pin_appearance(&v, true);
+    v
+}
+
+type Panels = std::thread::LocalKey<RefCell<Vec<Retained<KeyPanel>>>>;
+
+fn take_out(list: &'static Panels, window: &NSWindow) -> Vec<Retained<KeyPanel>> {
+    list.with_borrow_mut(|l| {
         let (gone, keep) = std::mem::take(l).into_iter().partition(|p| std::ptr::eq::<NSWindow>(&****p, window));
         *l = keep;
         gone
-    });
+    })
+}
+
+/// Hides now, frees after the current event handler has returned.
+fn remove(list: &'static Panels, window: &NSWindow) {
+    window.orderOut(None);
+    let gone = take_out(list, window);
     on_main(move || drop(gone));
 }
 
-/// Newest at the bottom left, older ones above it.
+/// Where the newest card goes on the window's screen.
+fn corner(w: &NSWindow) -> CGPoint {
+    let v = w.screen().or_else(|| NSScreen::mainScreen(mtm())).map(|s| s.visibleFrame()).unwrap_or_default();
+    CGPoint::new(v.origin.x + EDGE, v.origin.y + EDGE)
+}
+
+fn preview_view(p: &KeyPanel) -> Option<Retained<PreviewView>> {
+    p.contentView()?.downcast().ok()
+}
+
+/// Newest at the bottom left, older ones above it. Cards that are elsewhere slide to their place.
 fn layout() {
-    PREVIEWS.with_borrow(|l| {
-        for (i, p) in l.iter().rev().enumerate() {
-            let Some(screen) = p.screen().or_else(|| NSScreen::mainScreen(mtm())) else { continue };
-            let v = screen.visibleFrame();
-            p.setFrameOrigin(CGPoint::new(v.origin.x + 20.0, v.origin.y + 20.0 + i as f64 * (HEIGHT + 12.0)));
+    let panels = PREVIEWS.with_borrow(|l| l.clone());
+    for (i, p) in panels.iter().rev().enumerate() {
+        let Some(view) = preview_view(p) else { continue };
+        let mut to = corner(p);
+        to.y += i as f64 * (HEIGHT + BETWEEN);
+        let at = p.frame().origin;
+        if (at.x - to.x).abs() < 0.5 && (at.y - to.y).abs() < 0.5 && p.alphaValue() == 1.0 {
+            continue;
         }
-    });
+        let turns = view.ivars().turns.clone();
+        let panel = p.clone();
+        glide(p, &turns, to, 1.0, move || {
+            // A card that arrives under a resting pointer gets no "entered" event.
+            let (m, f) = (NSEvent::mouseLocation(), panel.frame());
+            let (x, y) = (m.x - f.origin.x, m.y - f.origin.y);
+            if x >= 0.0 && y >= 0.0 && x < f.size.width && y < f.size.height {
+                view.ivars().controls.show(true);
+            }
+        });
+    }
 }
 
 pub fn preview(shot: Rc<Shot>, screen: Option<Retained<NSScreen>>) {
     let screen = screen.or_else(|| NSScreen::mainScreen(mtm()));
-    let origin = screen.map(|s| s.visibleFrame().origin).unwrap_or_default();
-    let panel = KeyPanel::new(rect(origin.x + 20.0, origin.y + 20.0, WIDTH, HEIGHT), HUD_LEVEL);
+    let o = screen.map(|s| s.visibleFrame().origin).unwrap_or_default();
+    let panel = KeyPanel::new(rect(o.x + EDGE - TRAVEL, o.y + EDGE, WIDTH, HEIGHT), HUD_LEVEL);
     panel.setHasShadow(true);
     panel.setBecomesKeyOnlyIfNeeded(true);
     panel.setContentView(Some(&PreviewView::new(shot)));
-    let oldest = PREVIEWS.with_borrow_mut(|l| {
-        l.push(panel.clone());
-        (l.len() > MAX_PREVIEWS).then(|| l[0].clone())
-    });
-    if let Some(p) = oldest {
-        remove(&PREVIEWS, &p);
-    }
-    layout();
     panel.setAlphaValue(0.0);
     panel.orderFrontRegardless();
-    fade(&panel, 1.0);
-}
-
-fn fade(panel: &KeyPanel, alpha: f64) {
-    NSAnimationContext::beginGrouping();
-    NSAnimationContext::currentContext().setDuration(0.16);
-    let animator: Retained<NSWindow> = unsafe { msg_send![panel, animator] };
-    animator.setAlphaValue(alpha);
-    NSAnimationContext::endGrouping();
+    let oldest = PREVIEWS.with_borrow_mut(|l| {
+        l.push(panel);
+        (l.len() > MAX_PREVIEWS).then(|| l[0].clone())
+    });
+    match oldest.and_then(|p| preview_view(&p)) {
+        Some(v) => v.dismiss(),
+        None => layout(),
+    }
 }
 
 pub fn demo_hover() {
-    PREVIEWS.with_borrow(|l| {
-        if let Some(v) = l.last().and_then(|p| p.contentView()).and_then(|v| v.downcast::<PreviewView>().ok()) {
-            v.ivars().controls.setHidden(false);
-        }
-    });
+    if let Some(v) = PREVIEWS.with_borrow(|l| l.last().cloned()).and_then(|p| preview_view(&p)) {
+        v.ivars().controls.show(true);
+    }
+}
+
+/// Shows the close button of the newest pinned shot, for the demo mode.
+pub fn demo_pin_hover() {
+    let view = PINS.with_borrow(|l| l.last().cloned()).and_then(|p| p.contentView());
+    if let Some(v) = view.and_then(|v| v.downcast::<PinView>().ok()) {
+        v.ivars().close.show(true);
+    }
+}
+
+/// Takes every floating piece away, for the demo mode.
+pub fn demo_clear() {
+    for p in PREVIEWS.take().into_iter().chain(PINS.take()).chain(TOAST.take()) {
+        p.orderOut(None);
+    }
 }
 
 pub fn report_save(r: Result<std::path::PathBuf, String>) {
     match r {
         Ok(p) => {
             let dir = p.parent().and_then(|d| d.file_name()).unwrap_or_default();
-            toast(&format!("Saved to {}", dir.to_string_lossy()));
+            toast_as(Tone::Done, &format!("Saved to {}", dir.to_string_lossy()));
         }
-        Err(e) => toast(&format!("Could not save: {e}")),
+        Err(e) => toast_as(Tone::Problem, &format!("Could not save: {e}")),
     }
 }
 
 pub fn copy_text_from(shot: &Rc<Shot>) {
     ocr::recognize(shot.image.clone(), |r| match r {
-        Ok(t) if t.is_empty() => toast("No text found"),
+        Ok(t) if t.is_empty() => toast_as(Tone::Problem, "No text found"),
         Ok(t) => {
             copy_text(&t);
             let first: String = t.lines().next().unwrap_or_default().chars().take(40).collect();
-            toast(&format!("Copied text: {first}"));
+            toast_as(Tone::Done, &format!("Copied text: {first}"));
         }
-        Err(e) => toast(&e),
+        Err(e) => toast_as(Tone::Problem, &e),
     });
 }
 
-/// A short message near the bottom of the screen.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tone {
+    Done,
+    Problem,
+    Note,
+}
+
+/// A short message near the bottom of the screen. Its icon follows from the words. Use [`toast_as`] when the
+/// text comes from somewhere else.
 pub fn toast(text: &str) {
+    let t = text.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
+    let tone =
+        if has(&["could not", "couldn", "cannot", "can't", "fail", "error", "denied", "no longer", "another app"])
+            || t.starts_with("no ")
+        {
+            Tone::Problem
+        } else if has(&["copied", "saved"]) {
+            Tone::Done
+        } else {
+            Tone::Note
+        };
+    toast_as(tone, text);
+}
+
+pub fn toast_as(tone: Tone, text: &str) {
+    const H: f64 = 40.0;
+    const ICON: f64 = 20.0;
+    /// How far it rises while it appears.
+    const RISE: f64 = 12.0;
+    let v = NSScreen::mainScreen(mtm()).map(|s| s.visibleFrame()).unwrap_or_default();
+
     let label = NSTextField::labelWithString(&ns(text), mtm());
     label.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightMedium })));
-    label.setTextColor(Some(&NSColor::whiteColor()));
+    label.setTextColor(Some(&NSColor::labelColor()));
+    label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     label.sizeToFit();
-    let size = label.frame().size;
-    let (w, h) = (size.width + 32.0, 36.0);
-    label.setFrameOrigin(CGPoint::new(16.0, (h - size.height) / 2.0));
-    let v = NSScreen::mainScreen(mtm()).map(|s| s.visibleFrame()).unwrap_or_default();
-    let frame = rect(v.origin.x + (v.size.width - w) / 2.0, v.origin.y + 64.0, w, h);
-    let panel = KeyPanel::new(frame, HUD_LEVEL);
-    let body = NSView::initWithFrame(NSView::alloc(mtm()), rect(0.0, 0.0, w, h));
-    body.setWantsLayer(true);
-    if let Some(l) = body.layer() {
-        l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.1, 0.92).CGColor()));
-        l.setCornerRadius(h / 2.0);
-    }
+    let mut size = label.frame().size;
+    let left = 14.0 + ICON + 7.0;
+    size.width = size.width.ceil().min(v.size.width - 80.0 - left);
+    let w = left + size.width + 18.0;
+    label.setFrame(rect(left, ((H - size.height) / 2.0).round(), size.width, size.height));
+
+    let (name, color) = match tone {
+        Tone::Done => ("checkmark.circle.fill", NSColor::systemGreenColor()),
+        Tone::Problem => ("exclamationmark.triangle.fill", NSColor::systemOrangeColor()),
+        Tone::Note => ("info.circle.fill", NSColor::secondaryLabelColor()),
+    };
+    let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(16.0, unsafe { NSFontWeightMedium });
+    let image = symbol(name, "").imageWithSymbolConfiguration(&config).unwrap_or_default();
+    let icon = NSImageView::imageViewWithImage(&image, mtm());
+    icon.setContentTintColor(Some(&color));
+    icon.setFrame(rect(14.0, (H - ICON) / 2.0, ICON, ICON));
+
+    let place = CGPoint::new((v.origin.x + (v.size.width - w) / 2.0).round(), v.origin.y + 64.0);
+    let panel = KeyPanel::new(rect(place.x, place.y - RISE, w, H), HUD_LEVEL);
+    let body = ui::round_glass(rect(0.0, 0.0, w, H), NSVisualEffectMaterial::HUDWindow, H / 2.0);
+    body.addSubview(&icon);
     body.addSubview(&label);
+    panel.setHasShadow(true);
     panel.setIgnoresMouseEvents(true);
     panel.setContentView(Some(&body));
+    panel.setAlphaValue(0.0);
     panel.orderFrontRegardless();
-    if let Some(old) = TOAST.replace(Some(panel)) {
+    if let Some(old) = TOAST.replace(Some(panel.clone())) {
         old.orderOut(None);
     }
     let id = TOAST_ID.get() + 1;
     TOAST_ID.set(id);
-    let hold = 1400 + text.len() as u64 * 25;
-    after(hold, move || {
-        if TOAST_ID.get() == id {
-            TOAST.with_borrow(|p| p.iter().for_each(|p| fade(p, 0.0)));
-            after(250, move || {
-                if TOAST_ID.get() == id
-                    && let Some(p) = TOAST.take()
-                {
-                    p.orderOut(None);
-                }
-            });
+    let turns = Rc::new(Cell::new(0));
+    glide(&panel, &turns, place, 1.0, || {});
+    after(1600 + text.len() as u64 * 25, move || {
+        if TOAST_ID.get() != id {
+            return;
         }
+        glide(&panel, &turns, place, 0.0, move || {
+            if TOAST_ID.get() == id
+                && let Some(p) = TOAST.take()
+            {
+                p.orderOut(None);
+            }
+        });
     });
 }
 
+/// How close to a corner of a pinned shot a drag resizes it.
+const GRIP: f64 = 18.0;
+/// The shorter side of a pinned shot never gets smaller than this, unless it was from the start.
+const MIN_PIN: f64 = 60.0;
+
+/// A drag on a corner. The opposite corner stays where it is.
+#[derive(Clone, Copy)]
+struct Resize {
+    fixed: CGPoint,
+    left: bool,
+    bottom: bool,
+    /// From the pointer to the corner it took hold of.
+    grab: CGPoint,
+}
+
+struct PinIvars {
+    picture: Retained<CALayer>,
+    /// Size at which it was pinned, in points.
+    size: CGSize,
+    close: Fader,
+    resize: Cell<Option<Resize>>,
+}
+
 define_class!(
-    #[unsafe(super(NSImageView, NSControl, NSView, NSResponder, objc2_foundation::NSObject))]
+    #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "OpenShotPinView"]
+    #[ivars = PinIvars]
     struct PinView;
 
     impl PinView {
@@ -375,22 +619,94 @@ define_class!(
             true
         }
 
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _e: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _e: &NSEvent) {
+            self.ivars().close.show(true);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _e: &NSEvent) {
+            self.ivars().close.show(false);
+        }
+
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, e: &NSEvent) {
             let Some(w) = self.window() else { return };
             if e.clickCount() == 2 {
-                remove(&PINS, &w);
-            } else {
-                w.makeKeyWindow();
+                return remove(&PINS, &w);
+            }
+            w.makeKeyWindow();
+            let resize = self.corner_at(e.locationInWindow());
+            self.ivars().resize.set(resize);
+            if resize.is_none() {
                 w.performWindowDragWithEvent(e);
             }
         }
 
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, _e: &NSEvent) {
+            let Some(r) = self.ivars().resize.get() else { return };
+            let m = NSEvent::mouseLocation();
+            let (x, y) = (m.x + r.grab.x, m.y + r.grab.y);
+            let dx = if r.left { r.fixed.x - x } else { x - r.fixed.x };
+            let dy = if r.bottom { r.fixed.y - y } else { y - r.fixed.y };
+            let natural = self.ivars().size;
+            self.scale_to((dx / natural.width).max(dy / natural.height), |w, h| {
+                let x = if r.left { r.fixed.x - w } else { r.fixed.x };
+                let y = if r.bottom { r.fixed.y - h } else { r.fixed.y };
+                CGPoint::new(x, y)
+            });
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, _e: &NSEvent) {
+            self.ivars().resize.set(None);
+        }
+
+        #[unsafe(method(magnifyWithEvent:))]
+        fn magnify(&self, e: &NSEvent) {
+            let Some(w) = self.window() else { return };
+            let f = w.frame();
+            let k = f.size.width / self.ivars().size.width * (1.0 + e.magnification());
+            let mid = CGPoint::new(f.origin.x + f.size.width / 2.0, f.origin.y + f.size.height / 2.0);
+            self.scale_to(k, |w, h| CGPoint::new(mid.x - w / 2.0, mid.y - h / 2.0));
+        }
+
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            // These cursors came with macOS 15.
+            if !NSCursor::class().responds_to(sel!(frameResizeCursorFromPosition:inDirections:)) {
+                return;
+            }
+            let b = self.bounds().size;
+            let (r, t) = (b.width - GRIP, b.height - GRIP);
+            for (x, y, position) in [
+                (0.0, 0.0, NSCursorFrameResizePosition::BottomLeft),
+                (r, 0.0, NSCursorFrameResizePosition::BottomRight),
+                (0.0, t, NSCursorFrameResizePosition::TopLeft),
+                (r, t, NSCursorFrameResizePosition::TopRight),
+            ] {
+                let cursor = NSCursor::frameResizeCursorFromPosition_inDirections(
+                    position,
+                    NSCursorFrameResizeDirections::All,
+                );
+                self.addCursorRect_cursor(rect(x, y, GRIP, GRIP), &cursor);
+            }
+        }
+
+        #[unsafe(method(closePressed:))]
+        fn close_pressed(&self, _sender: &NSButton) {
+            self.close();
+        }
+
         #[unsafe(method(rightMouseDown:))]
         fn right_mouse_down(&self, _e: &NSEvent) {
-            if let Some(w) = self.window() {
-                remove(&PINS, &w);
-            }
+            self.close();
         }
 
         #[unsafe(method(scrollWheel:))]
@@ -402,33 +718,110 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, e: &NSEvent) {
-            if e.keyCode() == 53
-                && let Some(w) = self.window()
-            {
-                remove(&PINS, &w);
+            if e.keyCode() == 53 {
+                self.close();
             }
         }
     }
 );
+
+impl PinView {
+    fn new(shot: &Shot, size: CGSize) -> Retained<Self> {
+        let frame = rect(0.0, 0.0, size.width, size.height);
+        let picture = picture_layer(shot, frame);
+        // Clicks beside the button fall through to the shot, so the corner under it still resizes.
+        let holder = plain_view(rect(0.0, size.height - 40.0, 40.0, 40.0));
+        holder.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin);
+        ui::pin_appearance(&holder, false);
+        let ivars =
+            PinIvars { picture: picture.clone(), size, close: Fader::new(holder.clone()), resize: Cell::new(None) };
+        let this: Retained<Self> =
+            unsafe { msg_send![super(Self::alloc(mtm()).set_ivars(ivars)), initWithFrame: frame] };
+        round(&this, 10.0);
+        if let Some(l) = this.layer() {
+            l.addSublayer(&picture);
+        }
+        // A tiny shot has no room for a button. Double-click, right-click and Esc still close it.
+        if size.width >= 56.0 && size.height >= 40.0 {
+            let b =
+                Button::new(Look::Round("xmark"), "Close", rect(8.0, 8.0, 24.0, 24.0), &this, sel!(closePressed:), 0);
+            let shadow = NSShadow::new();
+            shadow.setShadowColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.4)));
+            shadow.setShadowBlurRadius(4.0);
+            shadow.setShadowOffset(CGSize::new(0.0, -1.0));
+            b.setWantsLayer(true);
+            b.setShadow(Some(&shadow));
+            holder.addSubview(&b);
+            this.addSubview(&holder);
+        }
+        this.setToolTip(Some(&ns(
+            "Drag to move. Drag a corner or pinch to resize. Scroll to fade. Double-click to close.",
+        )));
+        tracking(&this);
+        this
+    }
+
+    fn close(&self) {
+        if let Some(w) = self.window() {
+            remove(&PINS, &w);
+        }
+    }
+
+    fn corner_at(&self, p: CGPoint) -> Option<Resize> {
+        let f = self.window()?.frame();
+        // On a tiny shot the middle must stay free for moving it.
+        let grip = GRIP.min(f.size.width / 3.0).min(f.size.height / 3.0);
+        let (left, right) = (p.x <= grip, p.x >= f.size.width - grip);
+        let (bottom, top) = (p.y <= grip, p.y >= f.size.height - grip);
+        if !(left || right) || !(bottom || top) {
+            return None;
+        }
+        let x = |left: bool| if left { f.origin.x } else { f.origin.x + f.size.width };
+        let y = |bottom: bool| if bottom { f.origin.y } else { f.origin.y + f.size.height };
+        let m = NSEvent::mouseLocation();
+        Some(Resize {
+            fixed: CGPoint::new(x(!left), y(!bottom)),
+            left,
+            bottom,
+            grab: CGPoint::new(x(left) - m.x, y(bottom) - m.y),
+        })
+    }
+
+    /// Resizes to `k` times the first size. `origin` gives the new place from the new width and height.
+    fn scale_to(&self, k: f64, origin: impl Fn(f64, f64) -> CGPoint) {
+        let Some(w) = self.window() else { return };
+        let size = self.ivars().size;
+        let screen = w.screen().or_else(|| NSScreen::mainScreen(mtm())).map(|s| s.frame().size).unwrap_or_default();
+        let least = (MIN_PIN / size.width.min(size.height)).min(1.0);
+        let most = (screen.width / size.width).min(screen.height / size.height).max(1.0) * 1.5;
+        let k = k.min(most).max(least);
+        let (width, height) = ((size.width * k).round(), (size.height * k).round());
+        let o = origin(width, height);
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        w.setFrame_display(rect(o.x, o.y, width, height), true);
+        self.ivars().picture.setFrame(rect(0.0, 0.0, width, height));
+        CATransaction::commit();
+        w.invalidateShadow();
+        w.invalidateCursorRectsForView(self);
+    }
+}
 
 pub fn pin(shot: &Rc<Shot>) {
     let Some(screen) = NSScreen::mainScreen(mtm()) else { return };
     let v = screen.visibleFrame();
     let (w, h) = shot.size_pt();
     let k = (v.size.width * 0.8 / w).min(v.size.height * 0.8 / h).min(1.0);
-    let (w, h) = (w * k, h * k);
-    let frame = rect(v.origin.x + (v.size.width - w) / 2.0, v.origin.y + (v.size.height - h) / 2.0, w, h);
-    let panel = KeyPanel::new(frame, NSFloatingWindowLevel);
+    let (w, h) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
+    let at =
+        CGPoint::new((v.origin.x + (v.size.width - w) / 2.0).round(), (v.origin.y + (v.size.height - h) / 2.0).round());
+    let panel = KeyPanel::new(rect(at.x, at.y, w, h), NSFloatingWindowLevel);
     panel.setHasShadow(true);
-    let view: Retained<PinView> =
-        unsafe { msg_send![super(PinView::alloc(mtm()).set_ivars(())), initWithFrame: rect(0.0, 0.0, w, h)] };
-    view.setImageScaling(NSImageScaling::ScaleAxesIndependently);
-    let image = ns_image(&shot.image, shot.scale);
-    image.setSize(CGSize::new(w, h));
-    view.setImage(Some(&image));
-    view.setToolTip(Some(&ns("Drag to move, scroll to fade, double-click to close")));
+    let view = PinView::new(shot, CGSize::new(w, h));
     panel.setContentView(Some(&view));
     panel.makeFirstResponder(Some(&view));
+    panel.setAlphaValue(0.0);
     panel.orderFrontRegardless();
+    glide(&panel, &Rc::default(), at, 1.0, || {});
     PINS.with_borrow_mut(|l| l.push(panel));
 }

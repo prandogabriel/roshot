@@ -1,5 +1,7 @@
 // Sends real keyboard and mouse events, for scripts/input-test.sh.
 // key:<code>[+opt][+shift][+cmd]  move:<x>,<y>  drag:<x>,<y>,<x>,<y>  click:<x>,<y>  wait:<ms>
+// hold:<x>,<y>,<x>,<y>  a drag with Shift pressed halfway, which takes a picture before it lets go
+// swipe:<x>,<y>  two fingers to the left    count:<level>  prints how many OpenShot windows are at a level
 import CoreGraphics
 import Foundation
 
@@ -39,6 +41,47 @@ for arg in CommandLine.arguments.dropFirst() {
             mouse(.leftMouseDragged, n[0] + (n[2] - n[0]) * t, n[1] + (n[3] - n[1]) * t)
         }
         mouse(.leftMouseUp, n[2], n[3])
+    case "hold":
+        mouse(.mouseMoved, n[0], n[1])
+        mouse(.leftMouseDown, n[0], n[1])
+        func shift(_ down: Bool) {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: 56, keyDown: down)
+            e?.flags = down ? .maskShift : []
+            e?.post(tap: .cghidEventTap)
+            pause(40)
+        }
+        func move(_ t: Double, _ flags: CGEventFlags) {
+            let at = CGPoint(x: n[0] + (n[2] - n[0]) * t, y: n[1] + (n[3] - n[1]) * t)
+            let e = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: at, mouseButton: .left)
+            e?.flags = flags
+            e?.post(tap: .cghidEventTap)
+            pause(30)
+        }
+        for i in 1...5 { move(Double(i) / 10, []) }
+        shift(true)
+        for i in 6...10 { move(Double(i) / 10, .maskShift) }
+        pause(200)
+        let shot = Process()
+        shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        shot.arguments = ["-x", "/tmp/hold.png"]
+        try! shot.run()
+        shot.waitUntilExit()
+        mouse(.leftMouseUp, n[2], n[3])
+        shift(false)
+    case "swipe":
+        mouse(.mouseMoved, n[0], n[1])
+        for i in 0...8 {
+            let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: i == 8 ? 0 : 15, wheel3: 0)
+            // Began, changed, ended.
+            e?.setIntegerValueField(.scrollWheelEventScrollPhase, value: i == 0 ? 1 : i == 8 ? 4 : 2)
+            e?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            e?.location = CGPoint(x: n[0], y: n[1])
+            e?.post(tap: .cghidEventTap)
+            pause(16)
+        }
+    case "count":
+        let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        print(all.filter { ($0["kCGWindowOwnerName"] as? String)?.lowercased() == "openshot" && $0["kCGWindowLayer"] as? Int == Int(n[0]) }.count)
     case "wait": pause(Int(n[0]))
     default: fatalError("unknown step \(arg)")
     }
