@@ -1,4 +1,4 @@
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[allow(dead_code)] // The background model lands before the panel that uses it.
 mod model;
 
 #[cfg(target_os = "macos")]
