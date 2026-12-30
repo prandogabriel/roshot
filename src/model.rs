@@ -343,13 +343,12 @@ impl History {
     pub fn begin(&mut self) {
         self.pending.get_or_insert_with(|| self.doc.clone());
     }
-    pub fn commit(&mut self) {
-        if let Some(before) = self.pending.take()
-            && before != self.doc
-        {
-            self.undo.push(before);
-            self.redo.clear();
-        }
+    /// Returns whether anything changed.
+    pub fn commit(&mut self) -> bool {
+        let Some(before) = self.pending.take().filter(|b| *b != self.doc) else { return false };
+        self.undo.push(before);
+        self.redo.clear();
+        true
     }
     pub fn edit(&mut self, f: impl FnOnce(&mut Doc)) {
         self.commit();
@@ -440,7 +439,7 @@ mod tests {
     fn undo_redo_and_no_op_drags() {
         let mut h = History::new(Doc::new(10.0, 10.0));
         h.begin();
-        h.commit();
+        assert!(!h.commit());
         assert!(!h.undo());
         h.edit(|d| d.items.push(item(Shape::Counter { at: pt(1.0, 1.0), n: 1 })));
         assert_eq!(h.doc.next_counter(), 2);

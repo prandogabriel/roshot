@@ -245,7 +245,7 @@ impl PreviewView {
 fn remove(list: &'static std::thread::LocalKey<RefCell<Vec<Retained<KeyPanel>>>>, window: &NSWindow) {
     window.orderOut(None);
     let gone: Vec<_> = list.with_borrow_mut(|l| {
-        let (gone, keep) = std::mem::take(l).into_iter().partition(|p| p.windowNumber() == window.windowNumber());
+        let (gone, keep) = std::mem::take(l).into_iter().partition(|p| std::ptr::eq::<NSWindow>(&****p, window));
         *l = keep;
         gone
     });

@@ -112,7 +112,7 @@ define_class!(
             let Some(me) = self.window() else { return };
             on_main(move || {
                 let empty = WINDOWS.with_borrow_mut(|l| {
-                    l.retain(|w| w.windowNumber() != me.windowNumber());
+                    l.retain(|w| !std::ptr::eq(&**w, &*me));
                     l.is_empty()
                 });
                 // The canvas is its own button target; dropping the content view frees both.
@@ -496,8 +496,7 @@ impl Canvas {
                 }
             }
             Some(Drag::Move(..) | Drag::Handle(..)) => {
-                s.history.commit();
-                s.dirty = true;
+                s.dirty |= s.history.commit();
             }
             Some(Drag::Crop(a, b)) => {
                 s.history.edit(|d| d.set_crop(Rect::span(a, b)));
@@ -877,7 +876,8 @@ pub fn demo() {
     c.commit_text();
     drag(Tool::Arrow, 0, &[(1000.0, 600.0), (700.0, 360.0)]);
     c.set_tool(Tool::Select);
-    c.ivars().state.borrow_mut().selected = Some(c.ivars().state.borrow().history.doc.items.len() - 1);
+    let last = c.ivars().state.borrow().history.doc.items.len() - 1;
+    c.ivars().state.borrow_mut().selected = Some(last);
     c.setNeedsDisplay(true);
 }
 
