@@ -84,5 +84,92 @@ check "recognized text" "$(pbpaste | tail -1)" "Invoice 4821 for Acme"
 screencapture -x "$out/12-end.png"
 check "still running" "$(pgrep -x openshot | wc -l | tr -d ' ')" 1
 memory "after the test"
+
+id=io.github.prandogabriel.openshot
+stored() { sleep 0.5; defaults read $id "$1" 2>/dev/null || echo default; }
+kind() { lsappinfo info -only ApplicationType "$(lsappinfo find bundleid=$id)" | cut -d'"' -f4; }
+
+echo "Settings"
+/tmp/input clickmenu:0 wait:700
+screencapture -x "$out/13-menu.png"
+/tmp/input key:43+cmd wait:1200
+screencapture -x "$out/14-settings-general.png"
+check "in the Dock while settings are open" "$(kind)" Foreground
+/tmp/input clickin:490,-166 wait:300
+check "switch turns copying off" "$(stored copyAfterCapture)" 0
+/tmp/input clickin:490,-166 wait:300
+check "and on again" "$(stored copyAfterCapture)" 1
+
+echo "Record a shortcut"
+/tmp/input clickin:270,50 wait:1000 clickin:429,-298 wait:200 key:0+ctrl+opt wait:300
+check "new shortcut is stored" "$(stored shortcut.area)" control+option+0
+/tmp/input clickin:429,-298 wait:200 key:20+opt+shift wait:300
+screencapture -x "$out/15-settings-refused.png"
+check "a shortcut in use is refused" "$(stored shortcut.area)" control+option+0
+/tmp/input key:0 wait:200 key:53 wait:300
+check "a plain letter is refused" "$(stored shortcut.area)" control+option+0
+/tmp/input clickin:429,-210 wait:200 key:51 wait:300
+check "Delete clears" "$(stored shortcut.screen)" ""
+screencapture -x "$out/16-settings-recorded.png"
+/tmp/input key:13+cmd wait:800
+check "out of the Dock once closed" "$(kind)" UIElement
+
+echo "Use the new shortcut"
+osascript -e 'set the clipboard to "empty"'
+/tmp/input key:21+opt+shift wait:900 key:53 wait:300
+/tmp/input key:0+ctrl+opt wait:900 drag:85,60,285,160 wait:1200
+check "it captures" "$(clip)" 200x100
+osascript -e 'set the clipboard to "empty"'
+/tmp/input key:21+opt+shift wait:900 drag:85,60,285,160 wait:1200
+check "the old one does not" "$(pbpaste)" empty
+
+echo "Restore the defaults"
+open /Applications/OpenShot.app; sleep 1.5
+/tmp/input clickin:270,50 wait:1000 clickin:460,-32 wait:300
+check "area" "$(stored shortcut.area)" default
+check "screen" "$(stored shortcut.screen)" default
+/tmp/input key:13+cmd wait:800
 osascript -e 'tell application id "io.github.prandogabriel.openshot" to quit'
+sleep 1
+
+echo "Every window in light and dark"
+OPENSHOT_TOUR="$out" /Applications/OpenShot.app/Contents/MacOS/openshot > /tmp/tour.txt 2>&1 &
+for _ in $(seq 60); do grep -q "tour ok" /tmp/tour.txt && break; sleep 1; done
+cat /tmp/tour.txt
+sleep 1
+before=$(pgrep -x openshot)
+echo "Quit and reopen from the welcome window (process $before)"
+/tmp/input clickin:149,-40 wait:4000
+after=$(pgrep -x openshot)
+screencapture -x "$out/17-reopened.png"
+check "a new process runs" "$([[ -n "$before" && -n "$after" && "$before" != "$after" ]] && echo yes)" yes
+check "and has confirmed the permission" "$(stored welcomed)" 1
+/tmp/input key:36 wait:800
+check "Return closes it" "$(kind)" UIElement
+osascript -e "tell application id \"$id\" to quit"
+sleep 1
+
+echo "Move the old Command-Shift setting over"
+defaults write $id useCommandShift -bool true
+open /Applications/OpenShot.app; sleep 2
+check "area" "$(stored shortcut.area)" shift+command+21
+check "old setting is gone" "$(stored useCommandShift)" default
+open /Applications/OpenShot.app; sleep 1.5
+/tmp/input clickin:270,50 wait:1000
+screencapture -x "$out/18-settings-macos-uses-them.png"
+/tmp/input clickin:460,-32 wait:300 key:13+cmd wait:800
+check "defaults are back" "$(stored shortcut.area)" default
+osascript -e "tell application id \"$id\" to quit"
+sleep 1
+
+echo "Without the screen permission"
+tccutil reset ScreenCapture $id >/dev/null
+open /Applications/OpenShot.app; sleep 2
+check "starts quietly" "$(kind)" UIElement
+/tmp/input key:21+opt+shift wait:1500
+screencapture -x "$out/19-no-permission.png"
+check "a shortcut opens the welcome window" "$(kind)" Foreground
+/tmp/input key:36 wait:4000
+screencapture -x "$out/20-system-settings.png"
+osascript -e "tell application id \"$id\" to quit"
 exit $failed
