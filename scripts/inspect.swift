@@ -26,16 +26,14 @@ if let a = audio.first {
         samples += part
     }
 }
-// Pitch from rising zero crossings in the loud part.
+// Pitch from the rising zero crossings between the first and the last loud moment.
 let peak = samples.map(abs).max() ?? 0
-var crossings = 0, loud = 0, silent = 0
-for i in stride(from: 0, to: samples.count - 480, by: 480) {
-    let part = samples[i..<i + 480]
-    if peak > 0.01, (part.map(abs).max() ?? 0) > peak / 2 {
-        loud += 480
-        for j in i..<i + 479 where samples[j] <= 0 && samples[j + 1] > 0 { crossings += 1 }
-    } else { silent += 480 }
+let steps = peak > 0.01 ? stride(from: 0, to: samples.count - 480, by: 480).filter { i in samples[i..<i + 480].contains { abs($0) > peak / 2 } } : []
+let loud = steps.count * 480
+var pitch = 0.0
+if let a = steps.first, let b = steps.last, b > a {
+    let crossings = (a..<b).filter { samples[$0] <= 0 && samples[$0 + 1] > 0 }
+    if let c = crossings.first, let d = crossings.last, d > c { pitch = 48000 * Double(crossings.count - 1) / Double(d - c) }
 }
-let pitch = loud > 0 ? Double(crossings) / (Double(loud) / 48000) : 0
 print(String(format: "size=%.0fx%.0f seconds=%.1f frames=%d tracks=%d sound=%.1f peak=%.2f loud=%.1f pitch=%.0f",
              size.width, size.height, asset.duration.seconds, frames, audio.count, Double(samples.count) / 48000, peak, Double(loud) / 48000, pitch))

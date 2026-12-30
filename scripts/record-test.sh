@@ -17,9 +17,11 @@ look() { local f; f=$(newest); grep recorded /tmp/app.log | tail -1; cp "$f" "$o
 count() { ls "$HOME"/Pictures/*/*Recording*.mp4 2>/dev/null | wc -l | tr -d ' '; }
 
 python3 -I - <<'P'
-import math, struct, wave
-w = wave.open("/tmp/tone.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
-w.writeframes(b"".join(struct.pack("<hh", *[int(9000 * math.sin(2 * math.pi * 440 * i / 48000))] * 2) for i in range(48000 * 3)))
+import math, random, struct, wave
+# Noise for the test with both sources: two copies of a tone, one a little later, partly cancel out.
+for name, value in ("tone", lambda i: math.sin(2 * math.pi * 440 * i / 48000)), ("noise", lambda i: random.uniform(-1, 1)):
+    w = wave.open(f"/tmp/{name}.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+    w.writeframes(b"".join(struct.pack("<hh", *[int(9000 * value(i))] * 2) for i in range(48000 * 3)))
 P
 # Proves that the virtual device works before blaming the app.
 cat > /tmp/listen.swift <<'S'
@@ -61,17 +63,19 @@ look microphone
 check "size of the screen" "$([[ "$size" == 1024x768 ]] && echo yes)"
 check "the microphone heard the tone" "$(is "$tracks == 1 and 2.5 < $loud < 3.5 and abs($pitch - 440) < 5")"
 
-echo "Both sounds, with a pause that leaves out the second tone"
+echo "Both sounds, with a pause that leaves out the second one"
 setup true true
 /tmp/input key:28+opt+shift wait:900 key:36 wait:2000
-afplay /tmp/tone.wav
+afplay /tmp/noise.wav
 /tmp/input click:503,646 wait:400
 screencapture -x "$out/24-paused.png"
-afplay /tmp/tone.wav
+afplay /tmp/noise.wav
 /tmp/input click:503,646 wait:1500 key:28+opt+shift wait:2500
 look both
 check "the pause is left out" "$(is "4 < $seconds < 8.5 and abs($seconds - $sound) < 0.2")"
-check "one tone, from both sources" "$(is "$tracks == 1 and 2.5 < $loud < 3.6 and abs($pitch - 440) < 5 and $peak > 0.4")"
+check "the noise is in it once" "$(is "$tracks == 1 and 2.5 < $loud < 3.6")"
+heard=$(grep recorded /tmp/app.log | tail -1 | grep -oE 'peak: [0-9.]+' | awk '$2 > 0.1' | wc -l)
+check "both sources delivered it" "$([[ $heard -eq 2 ]] && echo yes)"
 
 echo "No sound, nothing moving"
 setup false false
