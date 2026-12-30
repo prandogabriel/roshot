@@ -51,7 +51,8 @@ pub fn run() {
 
         let target = frozen[0].windows.first().map(|w| w.window.clone());
         overlay::open(frozen, false, |_| {});
-        overlay::demo(CGPoint::new(120.0, 160.0), CGPoint::new(620.0, 480.0));
+        // Ends on the sample text, so the picture also shows that the loupe is the right way up.
+        overlay::demo(CGPoint::new(420.0, 420.0), CGPoint::new(135.0, 676.0));
         after(700, move || {
             photo("2-area.png");
             overlay::demo_close();

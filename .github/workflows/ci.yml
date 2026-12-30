@@ -44,6 +44,8 @@ jobs:
           printf 'OpenShot reads this text.\nInvoice 4821 for Acme\n' > /tmp/sample.txt
           open -a TextEdit /tmp/sample.txt; sleep 4
           ./scripts/demo.sh demo
+      - name: Use it with a real keyboard and mouse
+        run: ./scripts/input-test.sh demo
       - name: Publish the pictures to the demo branch
         if: always() && github.ref == 'refs/heads/main'
         env:
