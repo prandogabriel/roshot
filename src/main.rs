@@ -1,5 +1,7 @@
 #[allow(dead_code)] // The background model lands before the panel that uses it.
 mod model;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod recording;
 
 #[cfg(target_os = "macos")]
 mod mac;
