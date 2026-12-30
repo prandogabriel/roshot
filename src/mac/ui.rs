@@ -392,7 +392,8 @@ pub fn round_glass(frame: CGRect, material: NSVisualEffectMaterial, radius: f64)
     });
     let mask = NSImage::imageWithSize_flipped_drawingHandler(CGSize::new(side, side), false, &draw);
     mask.setCapInsets(NSEdgeInsets { top: radius, left: radius, bottom: radius, right: radius });
-    mask.setResizingMode(NSImageResizingMode::Stretch);
+    // objc2-app-kit 0.3.2 has the values of `Stretch` and `Tile` swapped, and AppKit throws on a tiled mask.
+    mask.setResizingMode(NSImageResizingMode(if cfg!(target_arch = "x86_64") { 0 } else { 1 }));
     v.setMaskImage(Some(&mask));
     v
 }
