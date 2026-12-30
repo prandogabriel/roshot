@@ -1,0 +1,16 @@
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod model;
+
+#[cfg(target_os = "macos")]
+mod mac;
+
+#[cfg(target_os = "macos")]
+fn main() {
+    mac::run();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("OpenShot runs on macOS 14 or later.");
+    std::process::exit(1);
+}

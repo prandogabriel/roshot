@@ -1,0 +1,44 @@
+<img src="assets/icon.png" width="96" alt="">
+
+# OpenShot
+
+A small, fast screenshot tool for macOS, written in Rust. It lives in the menu bar, and screenshots never leave your Mac.
+
+> "OpenShot" is a working name. An established open source video editor already uses it, so pick another before publishing this.
+
+## Install
+
+You need macOS 14 or later, [Rust](https://rustup.rs) and Apple's command line tools (`xcode-select --install`).
+
+```sh
+git clone https://github.com/prandogabriel/openshot && cd openshot
+./scripts/install.sh
+```
+
+The script builds the app, puts it in Applications and opens it. macOS asks for Screen Recording permission the first time. Turn on OpenShot in System Settings, then quit and open it again.
+
+If your keychain has a code signing certificate, such as the free "Apple Development" one that Xcode creates, the script uses it and macOS remembers the permission after an update. Without one you have to grant it again after each update.
+
+The `OpenShot.dmg` built by CI is not notarized, because that needs a paid Apple Developer account. macOS blocks it on first open until you choose **Open Anyway** in System Settings, Privacy & Security.
+
+## Use
+
+| Shortcut | What it does |
+| --- | --- |
+| ⌥⇧4 | Capture an area. Space switches to windows, Space while dragging moves the selection, Esc cancels |
+| ⌥⇧5 | Capture a window |
+| ⌥⇧3 | Capture the screen under the mouse |
+| ⌥⇧6 | Copy the text in an area |
+
+The menu can switch these to ⇧⌘3 to ⇧⌘6, once you have turned off the macOS ones.
+
+After a capture, a preview appears in the corner. Hover it to copy, save, annotate, pin or read its text, or drag it straight into another app.
+
+In the editor, each tool has a key: `V` select, `C` crop, `A` arrow, `L` line, `R` rectangle, `O` ellipse, `P` pen, `H` highlighter, `T` text, `N` counter, `B` pixelate. `1` to `7` pick a colour, and Shift keeps lines straight and boxes square.
+
+## Develop
+
+- `src/model.rs` is the annotation document: geometry, hit testing, undo. It has no platform code, so `cargo test` runs anywhere.
+- `src/mac/` is the app, on AppKit, ScreenCaptureKit, Core Animation and Vision through [objc2](https://github.com/madsmtm/objc2).
+- `cargo clippy --target aarch64-apple-darwin` type-checks the Mac code from any system.
+- `scripts/demo.sh <folder>` runs the built app through every screen and leaves pictures. CI does this on each push.
