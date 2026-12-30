@@ -86,7 +86,9 @@ check "a preset is saved" "$(presets)" hi
 check "and deleted" "$(presets)" ""
 /tmp/input key:6+cmd wait:400
 rm -f "$HOME/Desktop"/Roshot*.png
-/tmp/input drag:512,648,960,400 wait:2000
+/tmp/input carry:512,648,960,400 wait:2000
+cp /tmp/carry.png "$out/10e-carrying.png"
+ls -la "$HOME/Desktop"
 screencapture -x "$out/10e-dragged.png"
 check "the handle drops a file on the desktop" "$(size "$(ls "$HOME/Desktop"/*.png 2>/dev/null | head -1)")" 661x433
 rm -f "$HOME/Desktop"/Roshot*.png

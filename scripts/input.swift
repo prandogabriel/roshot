@@ -1,6 +1,7 @@
 // Sends real keyboard and mouse events, for scripts/input-test.sh.
 // key:<code>[+ctrl][+opt][+shift][+cmd]  move:<x>,<y>  drag:<x>,<y>,<x>,<y>  click:<x>,<y>  wait:<ms>
 // hold:<x>,<y>,<x>,<y>  a drag with Shift pressed halfway, which takes a picture before it lets go
+// carry:<x>,<y>,<x>,<y>  a slow drag and drop between apps, with a picture before it lets go
 // swipe:<x>,<y>  two fingers to the left    count:<level>  prints how many Roshot windows are at a level
 // clickin:<x>,<y>  clicks inside the front window of Roshot. A negative y counts from its bottom edge.
 // clickmenu:0      clicks its menu bar item.
@@ -61,6 +62,26 @@ for arg in CommandLine.arguments.dropFirst() {
             let t = Double(i) / 10
             mouse(.leftMouseDragged, n[0] + (n[2] - n[0]) * t, n[1] + (n[3] - n[1]) * t)
         }
+        mouse(.leftMouseUp, n[2], n[3])
+    case "carry":
+        mouse(.mouseMoved, n[0], n[1])
+        mouse(.leftMouseDown, n[0], n[1])
+        for i in 1...40 {
+            let t = Double(i) / 40
+            mouse(.leftMouseDragged, n[0] + (n[2] - n[0]) * t, n[1] + (n[3] - n[1]) * t)
+            // The app writes the file when the drag starts.
+            if i == 2 { pause(700) }
+        }
+        // Small moves over the target, so that it notices the drag before the drop.
+        for i in 0..<12 {
+            mouse(.leftMouseDragged, n[2] + Double(i % 2), n[3])
+            pause(60)
+        }
+        let photo = Process()
+        photo.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        photo.arguments = ["-x", "-C", "/tmp/carry.png"]
+        try? photo.run()
+        photo.waitUntilExit()
         mouse(.leftMouseUp, n[2], n[3])
     case "hold":
         mouse(.mouseMoved, n[0], n[1])
