@@ -13,7 +13,7 @@ check() { if [[ "$2" == yes ]]; then echo "ok    $1"; else echo "FAIL  $1"; fail
 is() { python3 -I -c 'import sys; print("yes" if eval(sys.argv[1]) else "no")' "$1"; }
 newest() { ls -t "$HOME"/Pictures/*/*Recording*.mp4 2>/dev/null | head -1; }
 # Describes the newest recording as shell variables.
-look() { local f; f=$(newest); grep recorded /tmp/app.log | tail -1; cp "$f" "$out/$1.mp4"; line=$(/tmp/inspect "$f"); echo "      $1: $line, $(du -k "$f" | cut -f1) KB"; eval "$line"; }
+look() { local f; f=$(newest); grep -E 'recorded|sound' /tmp/app.log | uniq -c | tail -4; cp "$f" "$out/$1.mp4"; line=$(/tmp/inspect "$f"); echo "      $1: $line, $(du -k "$f" | cut -f1) KB"; eval "$line"; }
 count() { ls "$HOME"/Pictures/*/*Recording*.mp4 2>/dev/null | wc -l | tr -d ' '; }
 
 python3 -I - <<'P'

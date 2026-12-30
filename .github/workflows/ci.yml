@@ -53,6 +53,11 @@ jobs:
           brew install --quiet blackhole-2ch switchaudio-osx && sudo killall coreaudiod; sleep 3
           SwitchAudioSource -t output -s "BlackHole 2ch"; SwitchAudioSource -t input -s "BlackHole 2ch"
           id=$(sed -n 's/.*CFBundleIdentifier<.key><string>\(.*\)<.string>/\1/p' assets/Info.plist)
+          # input-test.sh ends by taking the screen permission away.
+          for client in "0|$id" "1|/Applications/Roshot.app/Contents/MacOS/roshot"; do
+            sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service,client_type,client,auth_value,auth_reason,auth_version,flags) VALUES ('kTCCServiceScreenCapture',${client%%|*},'${client#*|}',2,4,1,0);" || true
+          done
+          osascript -e 'tell application "System Settings" to quit' || true
           for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
             sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service,client_type,client,auth_value,auth_reason,auth_version,flags) VALUES ('kTCCServiceMicrophone',0,'$id',2,4,1,0);" || true
           done

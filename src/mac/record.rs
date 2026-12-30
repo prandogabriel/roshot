@@ -356,6 +356,7 @@ fn samples(buffer: &CMSampleBuffer) -> Option<Vec<Frame>> {
         && format.mBitsPerChannel == 32;
     // Both sources are asked for exactly this.
     if !floats || format.mSampleRate != RATE as f64 {
+        eprintln!("unexpected sound format {format:?}");
         return None;
     }
     let mut list =
@@ -373,8 +374,9 @@ fn samples(buffer: &CMSampleBuffer) -> Option<Vec<Frame>> {
         )
     };
     // Owns the memory that the list points into.
-    let _block = unsafe { CFRetained::from_raw(NonNull::new(block)?) };
+    let _block = NonNull::new(block).map(|b| unsafe { CFRetained::from_raw(b) });
     if status != 0 {
+        eprintln!("could not read sound: {status}");
         return None;
     }
     // One entry per channel: its values, and how far apart they are.
