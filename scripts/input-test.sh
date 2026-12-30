@@ -85,13 +85,13 @@ check "a preset is saved" "$(presets)" hi
 /tmp/input clickin:174,77 wait:400
 check "and deleted" "$(presets)" ""
 /tmp/input key:6+cmd wait:400
-rm -f "$HOME/Desktop"/Roshot*.png
-/tmp/input carry:512,648,960,400 wait:2000
+# The test Mac shows no desktop, so the drop goes on Downloads in the Dock.
+mkdir -p "$HOME/Downloads"
+/tmp/input carry:512,648,926,737 wait:2000
 cp /tmp/carry.png "$out/10e-carrying.png"
-ls -la "$HOME/Desktop"
-screencapture -x "$out/10e-dragged.png"
-check "the handle drops a file on the desktop" "$(size "$(ls "$HOME/Desktop"/*.png 2>/dev/null | head -1)")" 661x433
-rm -f "$HOME/Desktop"/Roshot*.png
+dropped=$(ls -t "$HOME/Downloads"/Roshot*.png | head -1)
+check "the handle drops a file on a folder" "$(size "$dropped")" 661x433
+[[ -n "$dropped" ]] && rm -f "$dropped"
 /tmp/input clickin:400,-300 key:1+cmd+shift wait:2000
 screencapture -x "$out/10f-save-as.png"
 /tmp/input key:36 wait:1500
