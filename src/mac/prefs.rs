@@ -31,7 +31,7 @@ pub fn save_dir() -> PathBuf {
     NSUserDefaults::standardUserDefaults()
         .stringForKey(&ns(DIR))
         .map(|s| PathBuf::from(s.to_string()))
-        .unwrap_or_else(|| PathBuf::from(NSHomeDirectory().to_string()).join("Pictures/OpenShot"))
+        .unwrap_or_else(|| PathBuf::from(NSHomeDirectory().to_string()).join("Pictures/Roshot"))
 }
 
 pub fn set_save_dir(path: &str) {

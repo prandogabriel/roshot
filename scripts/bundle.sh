@@ -1,11 +1,11 @@
 #!/bin/bash
-# Builds dist/OpenShot.app. Set UNIVERSAL=1 to include Intel Macs.
+# Builds dist/Roshot.app. Set UNIVERSAL=1 to include Intel Macs.
 # Signs with $SIGN_IDENTITY, else the first code signing identity in the keychain, else ad hoc.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=14.0
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-app=dist/OpenShot.app
+app=dist/Roshot.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
@@ -14,12 +14,12 @@ if [[ "${UNIVERSAL:-}" == 1 ]]; then
   for t in aarch64-apple-darwin x86_64-apple-darwin; do
     rustup target add "$t" >/dev/null
     cargo build --release --locked --target "$t"
-    bins+=("target/$t/release/openshot")
+    bins+=("target/$t/release/roshot")
   done
-  lipo -create "${bins[@]}" -output "$app/Contents/MacOS/openshot"
+  lipo -create "${bins[@]}" -output "$app/Contents/MacOS/roshot"
 else
   cargo build --release --locked --target-dir target
-  cp target/release/openshot "$app/Contents/MacOS/openshot"
+  cp target/release/roshot "$app/Contents/MacOS/roshot"
 fi
 
 sed "s/@VERSION@/$version/" assets/Info.plist > "$app/Contents/Info.plist"

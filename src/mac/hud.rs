@@ -163,7 +163,7 @@ struct PreviewIvars {
 define_class!(
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotPreviewView"]
+    #[name = "RoshotPreviewView"]
     #[ivars = PreviewIvars]
     struct PreviewView;
 
@@ -638,7 +638,7 @@ struct PinIvars {
 define_class!(
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotPinView"]
+    #[name = "RoshotPinView"]
     #[ivars = PinIvars]
     struct PinView;
 

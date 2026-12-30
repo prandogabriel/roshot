@@ -33,7 +33,7 @@ thread_local!(static OPEN: RefCell<Option<Retained<Welcome>>> = const { RefCell:
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotWelcome"]
+    #[name = "RoshotWelcome"]
     #[ivars = Ivars]
     struct Welcome;
 
@@ -54,7 +54,7 @@ define_class!(
     impl Welcome {
         #[unsafe(method(allow:))]
         fn allow(&self, _s: Option<&AnyObject>) {
-            // Adds OpenShot to the list there, and the first time also shows the system's own prompt.
+            // Adds Roshot to the list there, and the first time also shows the system's own prompt.
             CGRequestScreenCaptureAccess();
             open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
         }
@@ -107,7 +107,7 @@ fn open(pretend: Option<bool>) {
         )
     };
     unsafe { window.setReleasedWhenClosed(false) };
-    window.setTitle(&ns("Welcome to OpenShot"));
+    window.setTitle(&ns("Welcome to Roshot"));
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     window.setTitlebarAppearsTransparent(true);
     window.setMovableByWindowBackground(true);
@@ -161,7 +161,7 @@ impl Welcome {
     fn content(&self, allowed: bool) -> Retained<Pane> {
         let pane = Pane::new(WIDTH, HEIGHT);
         pane.addSubview(&form::app_icon(rect((WIDTH - 88.0) / 2.0, 36.0, 88.0, 88.0)));
-        let title = form::centered(form::label("Welcome to OpenShot", 22.0, rect(0.0, 134.0, WIDTH, 28.0)));
+        let title = form::centered(form::label("Welcome to Roshot", 22.0, rect(0.0, 134.0, WIDTH, 28.0)));
         title.setFont(Some(&NSFont::systemFontOfSize_weight(22.0, unsafe { NSFontWeightSemibold })));
         pane.addSubview(&title);
         let line = "Capture, mark up and share your screen from the menu bar.";
@@ -219,7 +219,7 @@ impl Welcome {
             };
             pane.addSubview(&KeyLine::new(before, caps, after, rect(MARGIN, 280.0, INNER, 28.0)));
             note(
-                "After your first capture, macOS may ask to let OpenShot bypass the private window picker. \
+                "After your first capture, macOS may ask to let Roshot bypass the private window picker. \
                  Choose Allow.",
                 320.0,
                 28.0,
@@ -227,8 +227,8 @@ impl Welcome {
             vec![button("Done", sel!(done:))]
         } else {
             note(
-                "Turn on OpenShot in System Settings, under Screen & System Audio Recording. \
-                 If this window does not notice, reopen OpenShot.",
+                "Turn on Roshot in System Settings, under Screen & System Audio Recording. \
+                 If this window does not notice, reopen Roshot.",
                 294.0,
                 28.0,
             );
@@ -259,6 +259,6 @@ fn relaunch() {
     // `open` hands its environment on, and the app should start as if from the Finder.
     match Command::new("/bin/sh").args(["-c", WAIT, "sh", &id, &path]).env_clear().spawn() {
         Ok(_) => NSApplication::sharedApplication(mtm()).terminate(None),
-        Err(e) => super::hud::toast(&format!("Could not reopen OpenShot: {e}")),
+        Err(e) => super::hud::toast(&format!("Could not reopen Roshot: {e}")),
     }
 }

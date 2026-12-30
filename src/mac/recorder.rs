@@ -31,7 +31,7 @@ const PRESS: [u16; 2] = [49, 36];
 define_class!(
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotRecorder"]
+    #[name = "RoshotRecorder"]
     #[ivars = Ivars]
     pub struct Recorder;
 

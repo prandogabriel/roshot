@@ -16,12 +16,12 @@ import struct
 d = open("/tmp/clip.bmp", "rb").read()
 at, bits = struct.unpack_from("<I", d, 10)[0], struct.unpack_from("<H", d, 28)[0] // 8
 print(sum(1 for i in range(at, len(d) - bits, bits) if d[i+2] > 200 and d[i+1] < 110 and d[i] < 110))'; }
-memory() { ps -o rss=,%cpu= -p "$(pgrep -x openshot)" | awk -v when="$1" '{printf "memory %s %.0f MB, cpu %s%%\n", when, $1/1024, $2}'; }
-newest() { ls -t "$HOME/Pictures/OpenShot"/*.png 2>/dev/null | head -1; }
+memory() { ps -o rss=,%cpu= -p "$(pgrep -x roshot)" | awk -v when="$1" '{printf "memory %s %.0f MB, cpu %s%%\n", when, $1/1024, $2}'; }
+newest() { ls -t "$HOME/Pictures/Roshot"/*.png 2>/dev/null | head -1; }
 
-rm -rf /Applications/OpenShot.app
-ditto dist/OpenShot.app /Applications/OpenShot.app
-open /Applications/OpenShot.app
+rm -rf /Applications/Roshot.app
+ditto dist/Roshot.app /Applications/Roshot.app
+open /Applications/Roshot.app
 sleep 3
 screencapture -x "$out/7-welcome.png"
 memory "after launch"
@@ -82,10 +82,10 @@ echo "Copy text"
 /tmp/input key:22+opt+shift wait:900 drag:82,80,300,107 wait:3000
 check "recognized text" "$(pbpaste | tail -1)" "Invoice 4821 for Acme"
 screencapture -x "$out/12-end.png"
-check "still running" "$(pgrep -x openshot | wc -l | tr -d ' ')" 1
+check "still running" "$(pgrep -x roshot | wc -l | tr -d ' ')" 1
 memory "after the test"
 
-id=io.github.prandogabriel.openshot
+id=io.github.prandogabriel.roshot
 stored() { sleep 0.5; defaults read $id "$1" 2>/dev/null || echo default; }
 kind() { lsappinfo info -only ApplicationType "$(lsappinfo find bundleid=$id)" | cut -d'"' -f4; }
 
@@ -124,23 +124,23 @@ osascript -e 'set the clipboard to "empty"'
 check "the old one does not" "$(pbpaste)" empty
 
 echo "Restore the defaults"
-open /Applications/OpenShot.app; sleep 1.5
+open /Applications/Roshot.app; sleep 1.5
 /tmp/input clickin:270,50 wait:1000 clickin:460,-32 wait:300
 check "area" "$(stored shortcut.area)" default
 check "screen" "$(stored shortcut.screen)" default
 /tmp/input key:13+cmd wait:800
-osascript -e 'tell application id "io.github.prandogabriel.openshot" to quit'
+osascript -e 'tell application id "io.github.prandogabriel.roshot" to quit'
 sleep 1
 
 echo "Every window in light and dark"
-OPENSHOT_TOUR="$out" /Applications/OpenShot.app/Contents/MacOS/openshot > /tmp/tour.txt 2>&1 &
+ROSHOT_TOUR="$out" /Applications/Roshot.app/Contents/MacOS/roshot > /tmp/tour.txt 2>&1 &
 for _ in $(seq 60); do grep -q "tour ok" /tmp/tour.txt && break; sleep 1; done
 cat /tmp/tour.txt
 sleep 1
-before=$(pgrep -x openshot)
+before=$(pgrep -x roshot)
 echo "Quit and reopen from the welcome window (process $before)"
 /tmp/input clickin:149,-40 wait:4000
-after=$(pgrep -x openshot)
+after=$(pgrep -x roshot)
 screencapture -x "$out/17-reopened.png"
 check "a new process runs" "$([[ -n "$before" && -n "$after" && "$before" != "$after" ]] && echo yes)" yes
 check "and has confirmed the permission" "$(stored welcomed)" 1
@@ -151,10 +151,10 @@ sleep 1
 
 echo "Move the old Command-Shift setting over"
 defaults write $id useCommandShift -bool true
-open /Applications/OpenShot.app; sleep 2
+open /Applications/Roshot.app; sleep 2
 check "area" "$(stored shortcut.area)" shift+command+21
 check "old setting is gone" "$(stored useCommandShift)" default
-open /Applications/OpenShot.app; sleep 1.5
+open /Applications/Roshot.app; sleep 1.5
 /tmp/input clickin:270,50 wait:1000
 screencapture -x "$out/18-settings-macos-uses-them.png"
 /tmp/input clickin:460,-32 wait:300 key:13+cmd wait:800
@@ -164,7 +164,7 @@ sleep 1
 
 echo "Without the screen permission"
 tccutil reset ScreenCapture $id >/dev/null
-open /Applications/OpenShot.app; sleep 2
+open /Applications/Roshot.app; sleep 2
 check "starts quietly" "$(kind)" UIElement
 /tmp/input key:21+opt+shift wait:1500
 screencapture -x "$out/19-no-permission.png"

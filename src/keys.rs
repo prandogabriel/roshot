@@ -1,4 +1,4 @@
-//! What OpenShot can do and the keyboard shortcuts for it. No platform code, so `cargo test` runs anywhere.
+//! What Roshot can do and the keyboard shortcuts for it. No platform code, so `cargo test` runs anywhere.
 
 use std::fmt;
 

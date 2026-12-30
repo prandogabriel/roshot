@@ -75,7 +75,7 @@ define_class!(
     /// A borderless panel that accepts the keyboard without activating the app.
     #[unsafe(super(NSPanel, NSWindow, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotKeyPanel"]
+    #[name = "RoshotKeyPanel"]
     pub struct KeyPanel;
 
     impl KeyPanel {
@@ -147,7 +147,7 @@ struct Ivars {
 define_class!(
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotOverlayView"]
+    #[name = "RoshotOverlayView"]
     #[ivars = Ivars]
     struct OverlayView;
 

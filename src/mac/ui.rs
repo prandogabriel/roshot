@@ -1,4 +1,4 @@
-//! The shared look: controls and measurements every OpenShot surface is built from.
+//! The shared look: controls and measurements every Roshot surface is built from.
 //!
 //! Rules, after Apple's Human Interface Guidelines: system font and SF Symbols, system semantic colours so
 //! light, dark and increased contrast all work, one accent-coloured button per window, a tooltip and an
@@ -49,7 +49,7 @@ pub struct ButtonIvars {
 define_class!(
     #[unsafe(super(NSButton, NSControl, NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotButton"]
+    #[name = "RoshotButton"]
     #[ivars = ButtonIvars]
     pub struct Button;
 
@@ -322,7 +322,7 @@ define_class!(
     /// The shared background behind a row of [`Look::Tool`] buttons.
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotCapsule"]
+    #[name = "RoshotCapsule"]
     pub struct Capsule;
 
     impl Capsule {
@@ -345,7 +345,7 @@ define_class!(
     /// A plain container that lays out from the top, for panels.
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotStack"]
+    #[name = "RoshotStack"]
     pub struct TopDown;
 
     impl TopDown {

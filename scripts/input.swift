@@ -1,8 +1,8 @@
 // Sends real keyboard and mouse events, for scripts/input-test.sh.
 // key:<code>[+ctrl][+opt][+shift][+cmd]  move:<x>,<y>  drag:<x>,<y>,<x>,<y>  click:<x>,<y>  wait:<ms>
 // hold:<x>,<y>,<x>,<y>  a drag with Shift pressed halfway, which takes a picture before it lets go
-// swipe:<x>,<y>  two fingers to the left    count:<level>  prints how many OpenShot windows are at a level
-// clickin:<x>,<y>  clicks inside the front window of OpenShot. A negative y counts from its bottom edge.
+// swipe:<x>,<y>  two fingers to the left    count:<level>  prints how many Roshot windows are at a level
+// clickin:<x>,<y>  clicks inside the front window of Roshot. A negative y counts from its bottom edge.
 // clickmenu:0      clicks its menu bar item.
 import CoreGraphics
 import Foundation
@@ -19,12 +19,12 @@ func click(_ x: Double, _ y: Double) {
     mouse(.leftMouseDown, x, y)
     mouse(.leftMouseUp, x, y)
 }
-/// The front window of OpenShot on a layer: 0 for normal windows, 25 for the menu bar item.
+/// The front window of Roshot on a layer: 0 for normal windows, 25 for the menu bar item.
 func window(layer: Int) -> CGRect {
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-    let mine = all.first { $0["kCGWindowOwnerName"] as? String == "OpenShot" && $0["kCGWindowLayer"] as? Int == layer }
+    let mine = all.first { $0["kCGWindowOwnerName"] as? String == "Roshot" && $0["kCGWindowLayer"] as? Int == layer }
     guard let bounds = mine?["kCGWindowBounds"] as? NSDictionary, let r = CGRect(dictionaryRepresentation: bounds) else {
-        print("FAIL  no OpenShot window on layer \(layer)")
+        print("FAIL  no Roshot window on layer \(layer)")
         exit(1)
     }
     return r
@@ -102,7 +102,7 @@ for arg in CommandLine.arguments.dropFirst() {
         }
     case "count":
         let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        print(all.filter { ($0["kCGWindowOwnerName"] as? String)?.lowercased() == "openshot" && $0["kCGWindowLayer"] as? Int == Int(n[0]) }.count)
+        print(all.filter { ($0["kCGWindowOwnerName"] as? String)?.lowercased() == "roshot" && $0["kCGWindowLayer"] as? Int == Int(n[0]) }.count)
     case "wait": pause(Int(n[0]))
     default: fatalError("unknown step \(arg)")
     }

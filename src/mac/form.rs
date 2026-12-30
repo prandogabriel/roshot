@@ -18,7 +18,7 @@ define_class!(
     /// Content of a window. Lays out from the top, and a click on its background ends any editing.
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotPane"]
+    #[name = "RoshotPane"]
     pub struct Pane;
 
     unsafe impl NSObjectProtocol for Pane {}
@@ -48,7 +48,7 @@ define_class!(
     /// A rounded group of rows with a hairline between them. The rows have equal heights.
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotCard"]
+    #[name = "RoshotCard"]
     #[ivars = usize]
     pub struct Card;
 
@@ -186,7 +186,7 @@ define_class!(
     /// One centred line of text with key caps in it.
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotKeyLine"]
+    #[name = "RoshotKeyLine"]
     #[ivars = Line]
     pub struct KeyLine;
 

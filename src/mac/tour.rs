@@ -1,4 +1,4 @@
-//! `OPENSHOT_TOUR=<dir>` shows the welcome and settings windows, light and dark, and leaves pictures in the
+//! `ROSHOT_TOUR=<dir>` shows the welcome and settings windows, light and dark, and leaves pictures in the
 //! folder. It ends on the welcome window without the permission, for a script to press its buttons.
 
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use super::{settings, welcome};
 type Do = Box<dyn FnOnce()>;
 
 fn dir() -> Option<PathBuf> {
-    std::env::var_os("OPENSHOT_TOUR").map(PathBuf::from)
+    std::env::var_os("ROSHOT_TOUR").map(PathBuf::from)
 }
 
 pub fn requested() -> bool {

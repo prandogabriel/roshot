@@ -62,7 +62,7 @@ thread_local!(static OPEN: RefCell<Option<Retained<Settings>>> = const { RefCell
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotSettings"]
+    #[name = "RoshotSettings"]
     #[ivars = Ivars]
     struct Settings;
 
@@ -141,7 +141,7 @@ define_class!(
             panel.setCanChooseDirectories(true);
             panel.setCanCreateDirectories(true);
             panel.setPrompt(Some(&ns("Choose")));
-            panel.setMessage(Some(&ns("Choose where OpenShot saves screenshots")));
+            panel.setMessage(Some(&ns("Choose where Roshot saves screenshots")));
             let chosen = panel.clone();
             let done = block2::RcBlock::new(move |answer: NSModalResponse| {
                 if answer == NSModalResponseOK
@@ -426,7 +426,7 @@ fn about() -> (Retained<Pane>, f64) {
     const HEIGHT: f64 = 236.0;
     let pane = Pane::new(WIDTH, HEIGHT);
     pane.addSubview(&form::app_icon(rect((WIDTH - 96.0) / 2.0, 24.0, 96.0, 96.0)));
-    let name = form::centered(form::label("OpenShot", 22.0, rect(0.0, 130.0, WIDTH, 28.0)));
+    let name = form::centered(form::label("Roshot", 22.0, rect(0.0, 130.0, WIDTH, 28.0)));
     name.setFont(Some(&NSFont::systemFontOfSize_weight(22.0, unsafe { NSFontWeightSemibold })));
     pane.addSubview(&name);
     let version = NSBundle::mainBundle()
@@ -461,7 +461,7 @@ fn set_login(on: bool) {
     let service = unsafe { SMAppService::mainAppService() };
     let result = unsafe { if on { service.registerAndReturnError() } else { service.unregisterAndReturnError() } };
     if on && unsafe { service.status() } == SMAppServiceStatus::RequiresApproval {
-        hud::toast("Allow OpenShot under Login Items to open it at login");
+        hud::toast("Allow Roshot under Login Items to open it at login");
         unsafe { SMAppService::openSystemSettingsLoginItems() };
     } else if let Err(e) = result {
         hud::toast(&e.localizedDescription().to_string());

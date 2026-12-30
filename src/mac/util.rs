@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2::MainThreadMarker;
 use objc2::rc::Retained;
+use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSColor, NSImage};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
@@ -60,6 +60,16 @@ pub fn rgba(c: [f64; 3], a: f64) -> Retained<NSColor> {
 
 pub fn symbol(name: &str, label: &str) -> Retained<NSImage> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), Some(&ns(label))).unwrap_or_default()
+}
+
+/// The Roshot mark for the menu bar, tinted by macOS.
+pub fn menu_bar_mark() -> Retained<NSImage> {
+    let data = objc2_foundation::NSData::with_bytes(include_bytes!("../../assets/menubar.pdf"));
+    let image = NSImage::initWithData(NSImage::alloc(), &data).unwrap_or_default();
+    image.setSize(CGSize::new(18.0, 18.0));
+    image.setTemplate(true);
+    image.setAccessibilityDescription(Some(&ns("Roshot")));
+    image
 }
 
 pub fn open_url(url: &str) {

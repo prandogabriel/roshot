@@ -32,7 +32,7 @@ struct Ivars {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotDelegate"]
+    #[name = "RoshotDelegate"]
     #[ivars = Ivars]
     struct Delegate;
 
@@ -110,7 +110,7 @@ impl Delegate {
             return tour::run();
         }
         if !registered {
-            hud::toast("Another app is using one of the OpenShot shortcuts");
+            hud::toast("Another app is using one of the Roshot shortcuts");
         }
         if !prefs::get(prefs::WELCOMED) {
             welcome::show();
@@ -138,13 +138,13 @@ impl Delegate {
         add("Open Screenshots Folder", "folder", sel!(openFolder:), "");
         menu.addItem(&NSMenuItem::separatorItem(mtm()));
         add("Settings…", "gearshape", sel!(openSettings:), ",");
-        let quit = menu_item("Quit OpenShot", sel!(terminate:), "q");
+        let quit = menu_item("Quit Roshot", sel!(terminate:), "q");
         quit.setImage(Some(&symbol("power", "")));
         menu.addItem(&quit);
 
         let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSSquareStatusItemLength);
         if let Some(b) = status.button(mtm()) {
-            let icon = symbol("camera.viewfinder", "OpenShot");
+            let icon = menu_bar_mark();
             icon.setTemplate(true);
             b.setImage(Some(&icon));
         }
@@ -177,14 +177,14 @@ fn build_main_menu() {
     let bar = NSMenu::new(mtm());
     for (title, items) in [
         (
-            "OpenShot",
+            "Roshot",
             &[
-                ("About OpenShot", sel!(openAbout:), ""),
+                ("About Roshot", sel!(openAbout:), ""),
                 separator,
                 ("Settings…", sel!(openSettings:), ","),
                 separator,
-                ("Hide OpenShot", sel!(hide:), "h"),
-                ("Quit OpenShot", sel!(terminate:), "q"),
+                ("Hide Roshot", sel!(hide:), "h"),
+                ("Quit Roshot", sel!(terminate:), "q"),
             ][..],
         ),
         ("File", &[("Save", sel!(saveDocument:), "s"), ("Close", sel!(performClose:), "w")][..]),

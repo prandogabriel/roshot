@@ -1,10 +1,8 @@
 <img src="assets/icon.png" width="96" alt="">
 
-# OpenShot
+# Roshot
 
 A small, fast screenshot tool for macOS, written in Rust. It lives in the menu bar, and screenshots never leave your Mac.
-
-> "OpenShot" is a working name. An established open source video editor already uses it, so pick another before publishing this.
 
 ## Install
 
@@ -15,13 +13,13 @@ git clone https://github.com/prandogabriel/openshot && cd openshot
 ./scripts/install.sh
 ```
 
-The script builds the app, puts it in Applications and opens it. A small window helps you allow Screen Recording, which macOS requires, and reopens OpenShot if needed.
+The script builds the app, puts it in Applications and opens it. A small window helps you allow Screen Recording, which macOS requires, and reopens Roshot if needed.
 
-After your first capture, macOS 15 and later also ask whether OpenShot may "bypass the system private window picker". Choose **Allow**. macOS repeats that question from time to time for every screenshot app that works this way.
+After your first capture, macOS 15 and later also ask whether Roshot may "bypass the system private window picker". Choose **Allow**. macOS repeats that question from time to time for every screenshot app that works this way.
 
 If your keychain has a code signing certificate, such as the free "Apple Development" one that Xcode creates, the script uses it and macOS remembers the permission after an update. Without one you have to grant it again after each update.
 
-The `OpenShot.dmg` built by CI is not notarized, because that needs a paid Apple Developer account. macOS blocks it on first open until you choose **Open Anyway** in System Settings, Privacy & Security.
+The `Roshot.dmg` built by CI is not notarized, because that needs a paid Apple Developer account. macOS blocks it on first open until you choose **Open Anyway** in System Settings, Privacy & Security.
 
 ## Use
 
@@ -45,4 +43,4 @@ In the editor, each tool has a key: `V` select, `C` crop, `A` arrow, `L` line, `
 - `src/mac/` is the app, on AppKit, ScreenCaptureKit, Core Animation and Vision through [objc2](https://github.com/madsmtm/objc2).
 - `cargo clippy --target aarch64-apple-darwin` type-checks the Mac code from any system.
 - `scripts/demo.sh <folder>` runs the built app through every screen and leaves pictures. CI does this on each push.
-- `scripts/input-test.sh <folder>` uses the installed app with real keyboard and mouse events. It takes over the mouse and the clipboard, so leave it to CI. It also starts the app with `OPENSHOT_TOUR=<folder>`, which photographs the welcome and settings windows.
+- `scripts/input-test.sh <folder>` uses the installed app with real keyboard and mouse events. It takes over the mouse and the clipboard, so leave it to CI. It also starts the app with `ROSHOT_TOUR=<folder>`, which photographs the welcome and settings windows.

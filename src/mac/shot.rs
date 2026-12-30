@@ -32,7 +32,7 @@ impl Shot {
     pub fn new(image: CFRetained<CGImage>, scale: f64) -> Rc<Self> {
         let fmt = NSDateFormatter::new();
         fmt.setDateFormat(Some(&ns("yyyy-MM-dd 'at' HH.mm.ss")));
-        let name = format!("OpenShot {}", fmt.stringFromDate(&NSDate::now()));
+        let name = format!("Roshot {}", fmt.stringFromDate(&NSDate::now()));
         let shot = Rc::new(Self { image, scale, name, png: OnceCell::new(), waiting: RefCell::default() });
 
         let job = Carry::new((shot.image.clone(), Rc::downgrade(&shot)));
@@ -101,7 +101,7 @@ impl Shot {
 
     /// A file for drag and drop. Blocks until encoded, which is normally long done by then.
     pub fn temp_file(&self) -> Result<PathBuf, String> {
-        write_unique(&std::env::temp_dir().join("OpenShot"), &self.name, self.png_now())
+        write_unique(&std::env::temp_dir().join("Roshot"), &self.name, self.png_now())
     }
 }
 

@@ -15,6 +15,6 @@ fn main() {
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    eprintln!("OpenShot runs on macOS 14 or later.");
+    eprintln!("Roshot runs on macOS 14 or later.");
     std::process::exit(1);
 }
