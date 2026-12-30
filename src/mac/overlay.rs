@@ -383,7 +383,19 @@ impl OverlayView {
 
         let this = Self::alloc(mtm()).set_ivars(Ivars {
             frozen,
-            layers: Layers { dim, border, handles, guides, size: size_pill, app, app_icon, hints, loupe, loupe_image },
+            layers: Layers {
+                dim,
+                border,
+                handles,
+                rim,
+                guides,
+                size: size_pill,
+                app,
+                app_icon,
+                hints,
+                loupe,
+                loupe_image,
+            },
             drag: Cell::new(None),
             moving: Cell::new(false),
             cursor: Cell::new(None),
