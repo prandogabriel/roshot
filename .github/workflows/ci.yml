@@ -1,7 +1,8 @@
 name: CI
 on:
   push:
-    branches: [main]
+    # Mac minutes cost ten times as much on a private repository, so other branches do not run.
+    branches: [main, "ui/**", "feat/**"]
     tags: ["v*"]
   pull_request:
 permissions:
@@ -46,14 +47,16 @@ jobs:
           ./scripts/demo.sh demo
       - name: Use it with a real keyboard and mouse
         run: ./scripts/input-test.sh demo
-      - name: Publish the pictures to the demo branch
-        if: always() && github.ref == 'refs/heads/main'
+      - name: Publish the pictures to a demo branch
+        if: always() && github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd demo && git init -q -b demo && git add -A
+          branch=demo
+          [[ "$GITHUB_REF_NAME" == main ]] || branch="demo-${GITHUB_REF_NAME//\//-}"
+          cd demo && git init -q -b "$branch" && git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Demo of $GITHUB_SHA"
-          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" demo
+          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "$branch"
       - uses: actions/upload-artifact@v4
         with:
           name: OpenShot

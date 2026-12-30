@@ -9,6 +9,8 @@ mod overlay;
 mod prefs;
 mod render;
 mod shot;
+#[allow(dead_code)] // Shared kit: some pieces are for surfaces still being built.
+mod ui;
 mod util;
 
 pub use app::run;

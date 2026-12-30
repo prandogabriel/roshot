@@ -110,6 +110,10 @@ fn draw_item(item: &Item, base: &CGImage) {
             path.setLineWidth(item.width);
             path.stroke();
         }
+        Shape::Fill(r) => {
+            let radius = item.width * 0.8;
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(cg(*r), radius, radius).fill();
+        }
         Shape::Ellipse(r) => {
             let path = NSBezierPath::bezierPathWithOvalInRect(cg(*r));
             path.setLineWidth(item.width);

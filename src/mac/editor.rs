@@ -443,6 +443,7 @@ impl Canvas {
             Tool::Arrow => begin(Shape::Arrow(p, p)),
             Tool::Line => begin(Shape::Line(p, p)),
             Tool::Rect => begin(Shape::Rect(empty)),
+            Tool::Fill => begin(Shape::Fill(empty)),
             Tool::Ellipse => begin(Shape::Ellipse(empty)),
             Tool::Blur => begin(Shape::Blur(empty)),
             Tool::Pen => begin(Shape::Pen(vec![p])),
@@ -459,7 +460,7 @@ impl Canvas {
                 let b = if shift { constrain(s.tool, a, p) } else { p };
                 match s.draft.as_mut().map(|d| &mut d.shape) {
                     Some(Shape::Arrow(_, e) | Shape::Line(_, e)) => *e = b,
-                    Some(Shape::Rect(r) | Shape::Ellipse(r) | Shape::Blur(r)) => *r = Rect::span(a, b),
+                    Some(Shape::Rect(r) | Shape::Fill(r) | Shape::Ellipse(r) | Shape::Blur(r)) => *r = Rect::span(a, b),
                     Some(Shape::Pen(ps) | Shape::Highlight(ps)) => {
                         if shift {
                             ps.truncate(1);
