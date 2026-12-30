@@ -113,7 +113,9 @@ struct Layers {
     dim: Retained<CAShapeLayer>,
     /// Edge of the selection, or of the window under the pointer.
     border: Retained<CAShapeLayer>,
+    /// The corners, and a dark rim that shows them on white.
     handles: Retained<CAShapeLayer>,
+    rim: Retained<CAShapeLayer>,
     guides: [Retained<CALayer>; 2],
     size: Pill,
     app: Pill,
@@ -309,6 +311,11 @@ impl OverlayView {
         handles.setFillColor(None);
         handles.setStrokeColor(Some(&NSColor::whiteColor().CGColor()));
         handles.setLineWidth(3.0);
+        let rim = CAShapeLayer::new();
+        rim.setFillColor(None);
+        rim.setStrokeColor(Some(&grey(0.0, 0.4).CGColor()));
+        rim.setLineWidth(4.5);
+        rim.setLineCap(unsafe { kCALineCapSquare });
 
         // White with a dark edge, to show on any picture.
         let guides = [(1.0, size.height), (size.width, 1.0)].map(|(w, h)| {
@@ -362,6 +369,7 @@ impl OverlayView {
 
         root.addSublayer(&dim);
         root.addSublayer(&border);
+        root.addSublayer(&rim);
         root.addSublayer(&handles);
         for g in &guides {
             root.addSublayer(g);
@@ -375,7 +383,19 @@ impl OverlayView {
 
         let this = Self::alloc(mtm()).set_ivars(Ivars {
             frozen,
-            layers: Layers { dim, border, handles, guides, size: size_pill, app, app_icon, hints, loupe, loupe_image },
+            layers: Layers {
+                dim,
+                border,
+                handles,
+                rim,
+                guides,
+                size: size_pill,
+                app,
+                app_icon,
+                hints,
+                loupe,
+                loupe_image,
+            },
             drag: Cell::new(None),
             moving: Cell::new(false),
             cursor: Cell::new(None),
@@ -469,8 +489,11 @@ impl OverlayView {
 
         let roomy = area.filter(|r| r.size.width >= 30.0 && r.size.height >= 30.0);
         l.handles.setHidden(roomy.is_none());
+        l.rim.setHidden(roomy.is_none());
         if let Some(r) = roomy {
-            l.handles.setPath(Some(&brackets(ui::inset(r, -1.5))));
+            let path = brackets(ui::inset(r, -1.5));
+            l.rim.setPath(Some(&path));
+            l.handles.setPath(Some(&path));
         }
 
         let aiming = cursor.filter(|_| !window_mode && !dragging);
