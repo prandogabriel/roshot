@@ -27,14 +27,14 @@ The `OpenShot.dmg` built by CI is not notarized, because that needs a paid Apple
 
 | Shortcut | What it does |
 | --- | --- |
-| ⌥⇧4 | Capture an area. Space switches to windows, Space while dragging moves the selection, Esc cancels |
+| ⌥⇧4 | Capture an area. Space switches to windows, Space while dragging moves the selection, Shift makes it square, Option grows it from the centre, Esc cancels |
 | ⌥⇧5 | Capture a window |
 | ⌥⇧3 | Capture the screen under the mouse |
 | ⌥⇧6 | Copy the text in an area |
 
 The menu can switch these to ⇧⌘3 to ⇧⌘6, once you have turned off the macOS ones.
 
-After a capture, a preview appears in the corner. Hover it to copy, save, annotate, pin or read its text, or drag it straight into another app.
+After a capture, a preview appears in the corner. Hover it to copy, save, annotate, pin or read its text, or drag it straight into another app. Swipe it left with two fingers to dismiss it. A pinned shot stays on top: drag a corner or pinch to resize it, scroll to fade it, double-click to close it.
 
 In the editor, each tool has a key: `V` select, `C` crop, `A` arrow, `L` line, `R` rectangle, `O` ellipse, `P` pen, `H` highlighter, `T` text, `N` counter, `B` pixelate. `1` to `7` pick a colour, and Shift keeps lines straight and boxes square.
 

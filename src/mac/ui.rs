@@ -10,8 +10,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::*;
-use objc2_core_foundation::{CGPoint, CGRect};
-use objc2_foundation::{NSArray, NSDictionary, NSObjectProtocol, NSRect, NSString};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSArray, NSDictionary, NSEdgeInsets, NSObjectProtocol, NSRect, NSString};
 
 use super::util::*;
 
@@ -378,6 +378,30 @@ pub fn glass(frame: CGRect, material: NSVisualEffectMaterial) -> Retained<NSVisu
     v.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
     v.setState(NSVisualEffectState::Active);
     v
+}
+
+/// [`glass`] with rounded corners. The mask also shapes the window's shadow, which a layer's corner radius
+/// does not do for a view that blends with what is behind the window.
+pub fn round_glass(frame: CGRect, material: NSVisualEffectMaterial, radius: f64) -> Retained<NSVisualEffectView> {
+    let v = glass(frame, material);
+    let side = radius * 2.0 + 1.0;
+    let draw = block2::RcBlock::new(move |r: NSRect| {
+        NSColor::blackColor().set();
+        rounded(r, radius).fill();
+        objc2::runtime::Bool::YES
+    });
+    let mask = NSImage::imageWithSize_flipped_drawingHandler(CGSize::new(side, side), false, &draw);
+    mask.setCapInsets(NSEdgeInsets { top: radius, left: radius, bottom: radius, right: radius });
+    // objc2-app-kit 0.3.2 has the values of `Stretch` and `Tile` swapped, and AppKit throws on a tiled mask.
+    mask.setResizingMode(NSImageResizingMode(if cfg!(target_arch = "x86_64") { 0 } else { 1 }));
+    v.setMaskImage(Some(&mask));
+    v
+}
+
+/// Fixes the colours of a view and what is in it to light or dark, for controls that sit on a picture.
+pub fn pin_appearance(view: &NSView, dark: bool) {
+    let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
+    view.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
 }
 
 /// Runs `step` with progress from 0 to 1 over about a fifth of a second, easing out. Jumps to the end when
