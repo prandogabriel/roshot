@@ -9,7 +9,7 @@ A small, fast screenshot tool for macOS, written in Rust. It lives in the menu b
 You need macOS 14 or later, [Rust](https://rustup.rs) and Apple's command line tools (`xcode-select --install`).
 
 ```sh
-git clone https://github.com/prandogabriel/openshot && cd openshot
+git clone https://github.com/prandogabriel/roshot && cd roshot
 ./scripts/install.sh
 ```
 
