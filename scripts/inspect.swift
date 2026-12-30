@@ -31,7 +31,8 @@ let peak = samples.map(abs).max() ?? 0
 let steps = peak > 0.01 ? stride(from: 0, to: samples.count - 480, by: 480).filter { i in samples[i..<i + 480].contains { abs($0) > peak / 2 } } : []
 let loud = steps.count * 480
 var pitch = 0.0
-if let a = steps.first, let b = steps.last, b > a {
+// The first and last tenth of a second are left out: compression rings where a tone starts and stops.
+if let a = steps.first.map({ $0 + 4800 }), let b = steps.last.map({ $0 - 4800 }), b > a {
     let crossings = (a..<b).filter { samples[$0] <= 0 && samples[$0 + 1] > 0 }
     if let c = crossings.first, let d = crossings.last, d > c { pitch = 48000 * Double(crossings.count - 1) / Double(d - c) }
 }
