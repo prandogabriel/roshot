@@ -8,7 +8,11 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
+    CGInterpolationQuality, kCGColorSpaceSRGB,
+};
 use objc2_foundation::{NSArray, NSObjectProtocol, NSURL};
 use objc2_quartz_core::*;
 
@@ -163,7 +167,7 @@ struct PreviewIvars {
 define_class!(
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotPreviewView"]
+    #[name = "RoshotPreviewView"]
     #[ivars = PreviewIvars]
     struct PreviewView;
 
@@ -234,7 +238,7 @@ impl PreviewView {
     fn new(shot: Rc<Shot>, recording: Option<PathBuf>) -> Retained<Self> {
         let frame = rect(0.0, 0.0, WIDTH, HEIGHT);
         let controls = plain_view(frame);
-        // White buttons with dark icons on a dark blur read well on any picture, in light and dark mode.
+        // White buttons with dark icons on a dimmed blur read well on any picture, in light and dark mode.
         ui::pin_appearance(&controls, false);
         let ivars = PreviewIvars {
             shot: shot.clone(),
@@ -264,7 +268,7 @@ impl PreviewView {
         // Filling the card is nicest, but would cut most of a long strip and blow up a tiny shot. Those are
         // shown whole on a blurred copy of themselves.
         if whole / fill < 0.45 || fill > 1.6 {
-            this.addSubview(&blur(frame));
+            this.addSubview(&blur(&shot, centred(fill), 0.25));
             let front = plain_view(frame);
             if let Some(l) = front.layer() {
                 let picture = picture_layer(&shot, centred(whole.min(1.0)));
@@ -280,12 +284,7 @@ impl PreviewView {
             this.addSubview(&play_badge());
         }
 
-        controls.addSubview(&blur(frame));
-        let shade = plain_view(frame);
-        if let Some(l) = shade.layer() {
-            l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.2).CGColor()));
-        }
-        controls.addSubview(&shade);
+        controls.addSubview(&blur(&shot, centred(fill), 0.4));
         let (mid, w) = (WIDTH / 2.0, 84.0);
         let (r, t) = (WIDTH - 34.0, HEIGHT - 34.0);
         let title = || Look::Title { accent: false };
@@ -400,12 +399,42 @@ impl PreviewView {
     }
 }
 
-/// A dark blur of what lies under it in the same window.
-fn blur(frame: CGRect) -> Retained<NSVisualEffectView> {
-    let v = ui::glass(frame, NSVisualEffectMaterial::HUDWindow);
-    v.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
-    ui::pin_appearance(&v, true);
-    v
+/// A dimmed blur of the whole card, shown under the controls. It is made once from the shot, because a visual
+/// effect view hides the picture almost completely.
+fn blur(shot: &Shot, picture: CGRect, dim: f64) -> Retained<NSView> {
+    let view = plain_view(rect(0.0, 0.0, WIDTH, HEIGHT));
+    let Some(l) = view.layer() else { return view };
+    l.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.13, 1.0).CGColor()));
+    // Shrinking to a few pixels and growing back smoothly is a blur that costs next to nothing.
+    const SHRINK: f64 = 9.0;
+    let small = scaled(picture, 1.0 / SHRINK);
+    let (w, h) = ((WIDTH / SHRINK).round(), (HEIGHT / SHRINK).round());
+    let soft = redraw(&shot.image, w, h, small).and_then(|i| redraw(&i, WIDTH, HEIGHT, rect(0.0, 0.0, WIDTH, HEIGHT)));
+    for (contents, shade) in [(soft, 0.0), (None, dim)] {
+        let layer = CALayer::new();
+        layer.setFrame(rect(0.0, 0.0, WIDTH, HEIGHT));
+        layer.setBackgroundColor(Some(&NSColor::colorWithWhite_alpha(0.0, shade).CGColor()));
+        if let Some(i) = &contents {
+            let i: &AnyObject = i.as_ref();
+            unsafe { layer.setContents(Some(i)) };
+        }
+        l.addSublayer(&layer);
+    }
+    view
+}
+
+fn scaled(r: CGRect, k: f64) -> CGRect {
+    rect(r.origin.x * k, r.origin.y * k, r.size.width * k, r.size.height * k)
+}
+
+/// Draws `image` at `place` on an opaque canvas of `w` by `h` pixels.
+fn redraw(image: &CGImage, w: f64, h: f64, place: CGRect) -> Option<CFRetained<CGImage>> {
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+    let info = CGImageAlphaInfo::NoneSkipLast.0;
+    let ctx = unsafe { CGBitmapContextCreate(std::ptr::null_mut(), w as usize, h as usize, 8, 0, Some(&space), info) }?;
+    CGContext::set_interpolation_quality(Some(&ctx), CGInterpolationQuality::High);
+    CGContext::draw_image(Some(&ctx), place, Some(image));
+    CGBitmapContextCreateImage(Some(&ctx))
 }
 
 type Panels = std::thread::LocalKey<RefCell<Vec<Retained<KeyPanel>>>>;
@@ -677,7 +706,7 @@ struct PinIvars {
 define_class!(
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotPinView"]
+    #[name = "RoshotPinView"]
     #[ivars = PinIvars]
     struct PinView;
 
@@ -819,6 +848,11 @@ impl PinView {
             shadow.setShadowOffset(CGSize::new(0.0, -1.0));
             b.setWantsLayer(true);
             b.setShadow(Some(&shadow));
+            // Solid, because there is no dimming between it and the picture.
+            if let Some(l) = b.layer() {
+                l.setBackgroundColor(Some(&NSColor::whiteColor().CGColor()));
+                l.setCornerRadius(12.0);
+            }
             holder.addSubview(&b);
             this.addSubview(&holder);
         }

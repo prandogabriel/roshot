@@ -156,13 +156,25 @@ fn toggle_microphone() {
         if let Some(m) = unsafe { AVMediaTypeAudio } {
             unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(m, &reply) };
         }
-    } else if app::alert(
+    } else if alert(
         "Allow Roshot to use the microphone",
         "Turn on Roshot under Privacy & Security, Microphone. Recordings never leave your Mac.",
         &["Open System Settings", "Later"],
     ) {
         open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone");
     }
+}
+
+fn alert(title: &str, text: &str, buttons: &[&str]) -> bool {
+    #[allow(deprecated)]
+    NSApplication::sharedApplication(mtm()).activateIgnoringOtherApps(true);
+    let a = NSAlert::new(mtm());
+    a.setMessageText(&ns(title));
+    a.setInformativeText(&ns(text));
+    for b in buttons {
+        a.addButtonWithTitle(&ns(b));
+    }
+    a.runModal() == NSAlertFirstButtonReturn
 }
 
 fn label(text: &str, size: f64, color: &NSColor) -> Retained<NSTextField> {
@@ -486,7 +498,7 @@ fn discard() {
     if !paused {
         pause();
     }
-    let sure = !app::alert("Discard this recording?", "It cannot be brought back.", &["Keep Recording", "Discard"]);
+    let sure = !alert("Discard this recording?", "It cannot be brought back.", &["Keep Recording", "Discard"]);
     if TURN.get() != turn {
         return;
     }

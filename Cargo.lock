@@ -404,7 +404,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "openshot"
+name = "roshot"
 version = "0.1.0"
 dependencies = [
  "block2",

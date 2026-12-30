@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 out=${1:?output folder}
-app=$(ls -d /Applications/{Roshot,OpenShot}.app 2>/dev/null | head -1)
+app=$(ls -d /Applications/Roshot.app 2>/dev/null | head -1)
 id=$(defaults read "$app/Contents/Info" CFBundleIdentifier)
 [[ -x /tmp/input ]] || swiftc -O scripts/input.swift -o /tmp/input || exit 1
 swiftc -O scripts/inspect.swift -o /tmp/inspect 2>/dev/null || exit 1
@@ -13,7 +13,7 @@ check() { if [[ "$2" == yes ]]; then echo "ok    $1"; else echo "FAIL  $1"; fail
 is() { python3 -I -c 'import sys; print("yes" if eval(sys.argv[1]) else "no")' "$1"; }
 newest() { ls -t "$HOME"/Pictures/*/*Recording*.mp4 2>/dev/null | head -1; }
 # Describes the newest recording as shell variables.
-look() { local f; f=$(newest); tail -1 /tmp/app.log; cp "$f" "$out/$1.mp4"; line=$(/tmp/inspect "$f"); echo "      $1: $line, $(du -k "$f" | cut -f1) KB"; eval "$line"; }
+look() { local f; f=$(newest); grep recorded /tmp/app.log | tail -1; cp "$f" "$out/$1.mp4"; line=$(/tmp/inspect "$f"); echo "      $1: $line, $(du -k "$f" | cut -f1) KB"; eval "$line"; }
 count() { ls "$HOME"/Pictures/*/*Recording*.mp4 2>/dev/null | wc -l | tr -d ' '; }
 
 python3 -I - <<'P'
@@ -32,7 +32,7 @@ for _ in 0..<20 { Thread.sleep(forTimeInterval: 0.1); r.updateMeters(); peak = m
 print("loopback peak", peak, "dB")
 S
 swiftc /tmp/listen.swift -o /tmp/listen && { afplay /tmp/tone.wav & /tmp/listen; wait; }
-setup() { osascript -e "tell application id \"$id\" to quit" >/dev/null 2>&1; sleep 1; defaults write "$id" recordSystemSound -bool "$1"; defaults write "$id" recordMicrophone -bool "$2"; open --stderr /tmp/app.log "$app"; sleep 2; }
+setup() { osascript -e "tell application id \"$id\" to quit" >/dev/null 2>&1; sleep 1; defaults write "$id" recordSystemSound -bool "$1"; defaults write "$id" recordMicrophone -bool "$2"; defaults write "$id" welcomed -bool true; open --stderr /tmp/app.log "$app"; sleep 2; }
 
 echo "An area with the Mac's sound"
 setup true false

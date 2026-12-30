@@ -1,4 +1,4 @@
-//! `OPENSHOT_DEMO=<dir>` walks through every surface on a real capture and leaves pictures in the folder.
+//! `ROSHOT_DEMO=<dir>` walks through every surface on a real capture and leaves pictures in the folder.
 //! CI uses it to show that the app launches, captures, draws and exports on a Mac.
 
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use super::util::*;
 use super::{capture, editor, hud, ocr, overlay, shot};
 
 fn dir() -> Option<PathBuf> {
-    std::env::var_os("OPENSHOT_DEMO").map(PathBuf::from)
+    std::env::var_os("ROSHOT_DEMO").map(PathBuf::from)
 }
 
 pub fn requested() -> bool {

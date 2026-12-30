@@ -63,7 +63,7 @@ fn text(s: &NSString) -> Retained<AnyObject> {
 }
 
 fn settings(pairs: &[(Option<&'static NSString>, Retained<AnyObject>)]) -> Settings {
-    // Keys are only missing on systems older than the ones OpenShot supports.
+    // Keys are only missing on systems older than the ones Roshot supports.
     let (keys, values): (Vec<&NSString>, Vec<&AnyObject>) =
         pairs.iter().filter_map(|(k, v)| Some(((*k)?, &**v))).unzip();
     NSDictionary::from_slices(&keys, &values)
@@ -83,6 +83,8 @@ struct Engine {
     written: Option<f64>,
     finished: bool,
     heard: [Heard; 2],
+    /// Loudest value written, for the same log line.
+    loudest: f32,
 }
 
 /// What came in from a sound source, for the log line at the end.
@@ -181,6 +183,7 @@ impl Engine {
                 written: None,
                 finished: false,
                 heard: Default::default(),
+                loudest: 0.0,
             })
         }
     }
@@ -218,8 +221,9 @@ impl Engine {
         let mut t = unsafe { buffer.presentation_time_stamp() };
         if source == Source::Microphone {
             // The microphone keeps its own time.
-            let Some(clock) = &self.mic_clock else { return };
-            t = unsafe { CMSyncConvertTime(t, clock.as_ref(), CMClock::host_time_clock().as_ref()) };
+            if let Some(clock) = &self.mic_clock {
+                t = unsafe { CMSyncConvertTime(t, clock.as_ref(), CMClock::host_time_clock().as_ref()) };
+            }
         }
         let t = unsafe { t.seconds() };
         let log = &mut self.heard[source as usize];
@@ -249,6 +253,7 @@ impl Engine {
         if !sound.is_empty()
             && let Some(buffer) = sound_buffer(format, at, &sound)
         {
+            self.loudest = sound.iter().flatten().fold(self.loudest, |p, s| p.max(s.abs()));
             unsafe { input.appendSampleBuffer(&buffer) };
         }
     }
@@ -687,8 +692,12 @@ fn finish(r: Recording, done: impl FnOnce(Result<PathBuf, String>) + 'static) {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        eprintln!("recorded {end:.1} s, system {:?}, microphone {:?}", engine.heard[0], engine.heard[1]);
         engine.write_sound(true);
+        let [system, microphone] = &engine.heard;
+        eprintln!(
+            "recorded {end:.1} s, wrote sound up to {:.2}, system {system:?}, microphone {microphone:?}",
+            engine.loudest
+        );
         // Holds the final picture until the end.
         engine.write_newest(end - 1.0 / FPS as f64);
         let end = end.max(engine.written.unwrap_or_default() + 0.01);

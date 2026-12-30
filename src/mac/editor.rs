@@ -94,7 +94,7 @@ impl Fit {
 define_class!(
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotCanvas"]
+    #[name = "RoshotCanvas"]
     #[ivars = Ivars]
     struct Canvas;
 

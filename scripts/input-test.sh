@@ -16,12 +16,12 @@ import struct
 d = open("/tmp/clip.bmp", "rb").read()
 at, bits = struct.unpack_from("<I", d, 10)[0], struct.unpack_from("<H", d, 28)[0] // 8
 print(sum(1 for i in range(at, len(d) - bits, bits) if d[i+2] > 200 and d[i+1] < 110 and d[i] < 110))'; }
-memory() { ps -o rss=,%cpu= -p "$(pgrep -x openshot)" | awk -v when="$1" '{printf "memory %s %.0f MB, cpu %s%%\n", when, $1/1024, $2}'; }
-newest() { ls -t "$HOME/Pictures/OpenShot"/*.png 2>/dev/null | head -1; }
+memory() { ps -o rss=,%cpu= -p "$(pgrep -x roshot)" | awk -v when="$1" '{printf "memory %s %.0f MB, cpu %s%%\n", when, $1/1024, $2}'; }
+newest() { ls -t "$HOME/Pictures/Roshot"/*.png 2>/dev/null | head -1; }
 
-rm -rf /Applications/OpenShot.app
-ditto dist/OpenShot.app /Applications/OpenShot.app
-open /Applications/OpenShot.app
+rm -rf /Applications/Roshot.app
+ditto dist/Roshot.app /Applications/Roshot.app
+open /Applications/Roshot.app
 sleep 3
 screencapture -x "$out/7-welcome.png"
 memory "after launch"
@@ -72,11 +72,104 @@ screencapture -x "$out/14-hover.png"
 /tmp/input swipe:130,640 wait:600
 check "one card less after the swipe" "$(/tmp/input count:26)" "$((before - 1))"
 
+echo "Pin, resize by a corner, Escape closes"
+/tmp/input key:21+opt+shift wait:900 drag:300,60,500,160 wait:1200 move:130,640 wait:400 click:41,668 wait:600
+/tmp/input drag:607,412,707,462 wait:300
+screencapture -x "$out/15-pin.png"
+echo "pinned: $(/tmp/input count:3), after Escape: $(/tmp/input key:53 wait:300 count:3)"
+
 echo "Copy text"
 /tmp/input key:22+opt+shift wait:900 drag:82,80,300,107 wait:3000
 check "recognized text" "$(pbpaste | tail -1)" "Invoice 4821 for Acme"
 screencapture -x "$out/12-end.png"
-check "still running" "$(pgrep -x openshot | wc -l | tr -d ' ')" 1
+check "still running" "$(pgrep -x roshot | wc -l | tr -d ' ')" 1
 memory "after the test"
-osascript -e 'tell application id "io.github.prandogabriel.openshot" to quit'
+
+id=io.github.prandogabriel.roshot
+stored() { sleep 0.5; defaults read $id "$1" 2>/dev/null || echo default; }
+kind() { lsappinfo info -only ApplicationType "$(lsappinfo find bundleid=$id)" | cut -d'"' -f4; }
+
+echo "Settings"
+/tmp/input clickmenu:0 wait:700
+screencapture -x "$out/13-menu.png"
+/tmp/input key:43+cmd wait:1200
+screencapture -x "$out/14-settings-general.png"
+check "in the Dock while settings are open" "$(kind)" Foreground
+/tmp/input clickin:490,-166 wait:300
+check "switch turns copying off" "$(stored copyAfterCapture)" 0
+/tmp/input clickin:490,-166 wait:300
+check "and on again" "$(stored copyAfterCapture)" 1
+
+echo "Record a shortcut"
+/tmp/input clickin:270,50 wait:1000 clickin:429,-386 wait:200 key:0+ctrl+opt wait:300
+check "new shortcut is stored" "$(stored shortcut.area)" control+option+0
+/tmp/input clickin:429,-386 wait:200 key:20+opt+shift wait:300
+screencapture -x "$out/15-settings-refused.png"
+check "a shortcut in use is refused" "$(stored shortcut.area)" control+option+0
+/tmp/input key:0 wait:200 key:53 wait:300
+check "a plain letter is refused" "$(stored shortcut.area)" control+option+0
+/tmp/input clickin:429,-298 wait:200 key:51 wait:300
+check "Delete clears" "$(stored shortcut.screen)" ""
+screencapture -x "$out/16-settings-recorded.png"
+/tmp/input key:13+cmd wait:800
+check "out of the Dock once closed" "$(kind)" UIElement
+
+echo "Use the new shortcut"
+osascript -e 'set the clipboard to "empty"'
+/tmp/input key:21+opt+shift wait:900 key:53 wait:300
+/tmp/input key:0+ctrl+opt wait:900 drag:85,60,285,160 wait:1200
+check "it captures" "$(clip)" 200x100
+osascript -e 'set the clipboard to "empty"'
+/tmp/input key:21+opt+shift wait:900 drag:85,60,285,160 wait:1200
+check "the old one does not" "$(pbpaste)" empty
+
+echo "Restore the defaults"
+open /Applications/Roshot.app; sleep 1.5
+/tmp/input clickin:270,50 wait:1000 clickin:460,-32 wait:300
+check "area" "$(stored shortcut.area)" default
+check "screen" "$(stored shortcut.screen)" default
+/tmp/input key:13+cmd wait:800
+osascript -e 'tell application id "io.github.prandogabriel.roshot" to quit'
+sleep 1
+
+echo "Every window in light and dark"
+ROSHOT_TOUR="$out" /Applications/Roshot.app/Contents/MacOS/roshot > /tmp/tour.txt 2>&1 &
+for _ in $(seq 60); do grep -q "tour ok" /tmp/tour.txt && break; sleep 1; done
+cat /tmp/tour.txt
+sleep 1
+before=$(pgrep -x roshot)
+echo "Quit and reopen from the welcome window (process $before)"
+/tmp/input clickin:149,-40 wait:4000
+after=$(pgrep -x roshot)
+screencapture -x "$out/17-reopened.png"
+check "a new process runs" "$([[ -n "$before" && -n "$after" && "$before" != "$after" ]] && echo yes)" yes
+check "and has confirmed the permission" "$(stored welcomed)" 1
+/tmp/input key:36 wait:800
+check "Return closes it" "$(kind)" UIElement
+osascript -e "tell application id \"$id\" to quit"
+sleep 1
+
+echo "Move the old Command-Shift setting over"
+defaults write $id useCommandShift -bool true
+open /Applications/Roshot.app; sleep 2
+check "area" "$(stored shortcut.area)" shift+command+21
+check "old setting is gone" "$(stored useCommandShift)" default
+open /Applications/Roshot.app; sleep 1.5
+/tmp/input clickin:270,50 wait:1000
+screencapture -x "$out/18-settings-macos-uses-them.png"
+/tmp/input clickin:460,-32 wait:300 key:13+cmd wait:800
+check "defaults are back" "$(stored shortcut.area)" default
+osascript -e "tell application id \"$id\" to quit"
+sleep 1
+
+echo "Without the screen permission"
+tccutil reset ScreenCapture $id >/dev/null
+open /Applications/Roshot.app; sleep 2
+check "starts quietly" "$(kind)" UIElement
+/tmp/input key:21+opt+shift wait:1500
+screencapture -x "$out/19-no-permission.png"
+check "a shortcut opens the welcome window" "$(kind)" Foreground
+/tmp/input key:36 wait:4000
+screencapture -x "$out/20-system-settings.png"
+osascript -e "tell application id \"$id\" to quit"
 exit $failed

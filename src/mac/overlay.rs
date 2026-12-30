@@ -75,7 +75,7 @@ define_class!(
     /// A borderless panel that accepts the keyboard without activating the app.
     #[unsafe(super(NSPanel, NSWindow, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotKeyPanel"]
+    #[name = "RoshotKeyPanel"]
     pub struct KeyPanel;
 
     impl KeyPanel {
@@ -147,7 +147,7 @@ struct Ivars {
 define_class!(
     #[unsafe(super(NSView, NSResponder, objc2_foundation::NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OpenShotOverlayView"]
+    #[name = "RoshotOverlayView"]
     #[ivars = Ivars]
     struct OverlayView;
 
@@ -314,8 +314,7 @@ impl OverlayView {
         let rim = CAShapeLayer::new();
         rim.setFillColor(None);
         rim.setStrokeColor(Some(&grey(0.0, 0.4).CGColor()));
-        rim.setLineWidth(4.5);
-        rim.setLineCap(unsafe { kCALineCapSquare });
+        rim.setLineWidth(5.0);
 
         // White with a dark edge, to show on any picture.
         let guides = [(1.0, size.height), (size.width, 1.0)].map(|(w, h)| {
@@ -491,9 +490,9 @@ impl OverlayView {
         l.handles.setHidden(roomy.is_none());
         l.rim.setHidden(roomy.is_none());
         if let Some(r) = roomy {
-            let path = brackets(ui::inset(r, -1.5));
-            l.rim.setPath(Some(&path));
-            l.handles.setPath(Some(&path));
+            let at = ui::inset(r, -1.5);
+            l.rim.setPath(Some(&brackets(at, 12.0)));
+            l.handles.setPath(Some(&brackets(at, 11.0)));
         }
 
         let aiming = cursor.filter(|_| !window_mode && !dragging);
@@ -593,13 +592,12 @@ fn accent(alpha: f64) -> Retained<NSColor> {
     NSColor::controlAccentColor().colorWithAlphaComponent(alpha)
 }
 
-/// An L at each corner of `r`.
-fn brackets(r: CGRect) -> objc2_core_foundation::CFRetained<CGMutablePath> {
-    const ARM: f64 = 11.0;
+/// An L with sides of length `arm` at each corner of `r`.
+fn brackets(r: CGRect, arm: f64) -> objc2_core_foundation::CFRetained<CGMutablePath> {
     let path = CGMutablePath::new();
     let (x0, y0) = (r.origin.x, r.origin.y);
     let (x1, y1) = (x0 + r.size.width, y0 + r.size.height);
-    for (x, y, dx, dy) in [(x0, y0, ARM, ARM), (x1, y0, -ARM, ARM), (x1, y1, -ARM, -ARM), (x0, y1, ARM, -ARM)] {
+    for (x, y, dx, dy) in [(x0, y0, arm, arm), (x1, y0, -arm, arm), (x1, y1, -arm, -arm), (x0, y1, arm, -arm)] {
         unsafe {
             CGMutablePath::move_to_point(Some(&path), std::ptr::null(), x + dx, y);
             CGMutablePath::add_line_to_point(Some(&path), std::ptr::null(), x, y);

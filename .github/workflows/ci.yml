@@ -30,19 +30,19 @@ jobs:
         run: UNIVERSAL=1 ./scripts/bundle.sh
       - name: Package
         run: |
-          mkdir -p dist/dmg && ditto dist/OpenShot.app dist/dmg/OpenShot.app
+          mkdir -p dist/dmg && ditto dist/Roshot.app dist/dmg/Roshot.app
           ln -s /Applications dist/dmg/Applications
-          hdiutil create -volname OpenShot -srcfolder dist/dmg -format UDZO -ov dist/OpenShot.dmg
-          ls -lh dist/OpenShot.dmg dist/OpenShot.app/Contents/MacOS/openshot
+          hdiutil create -volname Roshot -srcfolder dist/dmg -format UDZO -ov dist/Roshot.dmg
+          ls -lh dist/Roshot.dmg dist/Roshot.app/Contents/MacOS/roshot
       - name: Run it
         run: |
           # The runner is disposable, so grant the build the screen permission directly.
-          bin="$PWD/dist/OpenShot.app/Contents/MacOS/openshot"
-          for client in "0|io.github.prandogabriel.openshot" "1|$bin"; do
+          bin="$PWD/dist/Roshot.app/Contents/MacOS/roshot"
+          for client in "0|io.github.prandogabriel.roshot" "1|$bin"; do
             sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
               "INSERT OR REPLACE INTO access (service,client_type,client,auth_value,auth_reason,auth_version,flags) VALUES ('kTCCServiceScreenCapture',${client%%|*},'${client#*|}',2,4,1,0);" || true
           done
-          printf 'OpenShot reads this text.\nInvoice 4821 for Acme\n' > /tmp/sample.txt
+          printf 'Roshot reads this text.\nInvoice 4821 for Acme\n' > /tmp/sample.txt
           open -a TextEdit /tmp/sample.txt; sleep 4
           ./scripts/demo.sh demo
       - name: Use it with a real keyboard and mouse
@@ -70,10 +70,10 @@ jobs:
           git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "$branch"
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenShot
-          path: dist/OpenShot.dmg
+          name: Roshot
+          path: dist/Roshot.dmg
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/OpenShot.dmg --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/Roshot.dmg --generate-notes
