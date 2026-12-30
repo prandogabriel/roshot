@@ -73,3 +73,27 @@ pub fn migrate() {
     }
     d.removeObjectForKey(&ns(OLD_COMMAND_SHIFT));
 }
+
+/// Saved background presets as (name, encoded look).
+pub fn presets() -> Vec<(String, String)> {
+    let all = text("presets").unwrap_or_default();
+    all.lines().filter_map(|l| l.split_once('\t')).map(|(n, f)| (n.into(), f.into())).collect()
+}
+
+pub fn set_presets(all: &[(String, String)]) {
+    let lines: Vec<String> = all.iter().map(|(n, f)| format!("{n}\t{f}")).collect();
+    set_text("presets", &lines.join("\n"));
+}
+
+/// The background used last, and the preset that new screenshots start with.
+pub const LAST_LOOK: &str = "lastLook";
+pub const START_PRESET: &str = "startPreset";
+pub const OWN_PICTURE: &str = "ownPicture";
+
+pub fn text(key: &str) -> Option<String> {
+    NSUserDefaults::standardUserDefaults().stringForKey(&ns(key)).map(|s| s.to_string()).filter(|s| !s.is_empty())
+}
+
+pub fn set_text(key: &str, v: &str) {
+    unsafe { NSUserDefaults::standardUserDefaults().setObject_forKey(Some(&ns(v)), &ns(key)) };
+}

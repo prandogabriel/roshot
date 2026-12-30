@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSAppearance, NSAppearanceNameDarkAqua, NSApplication};
 use objc2_core_foundation::CGPoint;
 
 use super::shot::Shot;
@@ -106,9 +106,27 @@ fn edit(first: Rc<Shot>) {
             let out = editor::demo_export().unwrap_or_else(|| fail("export"));
             out.with_png(|png| {
                 write("6-export.png", png);
-                println!("demo ok");
-                after(1000, || NSApplication::sharedApplication(mtm()).terminate(None));
+                backgrounds();
             });
+        });
+    });
+}
+
+/// The background panel in light and dark, with the picture it makes.
+fn backgrounds() {
+    editor::demo_background(6);
+    after(900, || {
+        photo("5b-background.png");
+        let out = editor::demo_export().unwrap_or_else(|| fail("export with a background"));
+        out.with_png(|png| write("6b-export-background.png", png));
+        let dark = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
+        NSApplication::sharedApplication(mtm()).setAppearance(dark.as_deref());
+        editor::demo_background(102);
+        editor::demo_style();
+        after(900, || {
+            photo("5c-background-dark.png");
+            println!("demo ok");
+            after(300, || NSApplication::sharedApplication(mtm()).terminate(None));
         });
     });
 }

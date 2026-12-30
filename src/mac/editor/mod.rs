@@ -1,6 +1,8 @@
-//! The annotation window.
+//! The editor window: this file is the canvas, `chrome` is the bars and panel around it.
 
-use std::cell::{Cell, RefCell};
+mod chrome;
+
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use objc2::rc::Retained;
@@ -10,11 +12,12 @@ use objc2_app_kit::*;
 use objc2_core_foundation::{CGPoint, CGSize};
 use objc2_foundation::{NSAffineTransform, NSNotification, NSObjectProtocol, NSRect};
 
-use super::hud::{report_save, toast};
+use super::hud::{self, report_save, toast};
 use super::shot::{Shot, ns_image};
 use super::util::*;
-use super::{app, render};
+use super::{app, prefs, render, ui};
 use crate::model::*;
+use chrome::{Chrome, FOOT};
 
 const BAR: f64 = 52.0;
 const COLORS: [([f64; 3], &str); 7] = [
@@ -58,15 +61,29 @@ struct State {
     drag: Option<Drag>,
     typing: Option<Typing>,
     dirty: bool,
-    /// The screenshot resampled to the size it is shown at, so that redraws are plain copies.
-    backdrop: Option<((usize, usize), Retained<NSImage>)>,
+    backdrop: Option<Backdrop>,
+    /// Screen points per point of the screenshot. None fits the window.
+    zoom: Option<f64>,
+    pan: (f64, f64),
+}
+
+/// Everything below the annotations, drawn once for what it depends on. Redraws are then plain copies.
+struct Backdrop {
+    size: (usize, usize),
+    frame: Frame,
+    crop: Option<Rect>,
+    plain: bool,
+    image: Retained<NSImage>,
 }
 
 struct Ivars {
     shot: Rc<Shot>,
+    art: render::Art,
     state: RefCell<State>,
-    tools: RefCell<Vec<Retained<NSButton>>>,
-    swatches: RefCell<Vec<Retained<NSButton>>>,
+    chrome: OnceCell<Chrome>,
+    panel_open: Cell<bool>,
+    /// While the panel slides, the old backdrop is stretched instead of drawn again.
+    sliding: Cell<bool>,
     closing: Cell<bool>,
 }
 
@@ -111,16 +128,9 @@ define_class!(
         fn will_close(&self, _n: &NSNotification) {
             let Some(me) = self.window() else { return };
             on_main(move || {
-                let empty = WINDOWS.with_borrow_mut(|l| {
-                    l.retain(|w| !std::ptr::eq(&**w, &*me));
-                    l.is_empty()
-                });
-                // The canvas is its own button target; dropping the content view frees both.
+                WINDOWS.with_borrow_mut(|l| l.retain(|w| !std::ptr::eq(&**w, &*me)));
                 me.setDelegate(None);
-                if empty {
-                    NSApplication::sharedApplication(mtm())
-                        .setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-                }
+                app::deactivate_if_idle();
             });
         }
     }
@@ -174,6 +184,7 @@ define_class!(
         fn set_frame_size(&self, size: CGSize) {
             self.commit_text();
             let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            self.sync_zoom();
             self.setNeedsDisplay(true);
         }
 
@@ -208,7 +219,7 @@ define_class!(
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, _e: &NSEvent) {
             self.release();
-            self.setNeedsDisplay(true);
+            self.sync();
         }
 
         #[unsafe(method(keyDown:))]
@@ -219,14 +230,143 @@ define_class!(
             self.setNeedsDisplay(true);
         }
 
+        #[unsafe(method(scrollWheel:))]
+        fn scroll(&self, e: &NSEvent) {
+            let k = if e.hasPreciseScrollingDeltas() { 1.0 } else { 12.0 };
+            if e.modifierFlags().contains(NSEventModifierFlags::Command) {
+                self.zoom_by((e.scrollingDeltaY() * k * 0.01).exp());
+            } else {
+                self.commit_text();
+                let mut s = self.ivars().state.borrow_mut();
+                s.pan = (s.pan.0 + e.scrollingDeltaX() * k, s.pan.1 + e.scrollingDeltaY() * k);
+                self.keep_in_view(&mut s);
+                drop(s);
+                self.setNeedsDisplay(true);
+            }
+        }
+
+        #[unsafe(method(magnifyWithEvent:))]
+        fn magnify(&self, e: &NSEvent) {
+            self.zoom_by(1.0 + e.magnification());
+        }
+
         #[unsafe(method(pickTool:))]
         fn pick_tool(&self, b: &NSButton) {
-            self.set_tool(Tool::ALL[b.tag() as usize]);
+            let t = Tool::ALL[b.tag() as usize];
+            // The crop button is a toggle.
+            let again = t == Tool::Crop && self.ivars().state.borrow().tool == t;
+            self.set_tool(if again { Tool::Select } else { t });
+        }
+
+        #[unsafe(method(togglePanel:))]
+        fn toggle_panel(&self, _s: Option<&AnyObject>) {
+            self.show_panel(!self.ivars().panel_open.get(), true);
+        }
+
+        #[unsafe(method(pickFill:))]
+        fn pick_fill(&self, b: &NSButton) {
+            self.choose_fill(b.tag());
+        }
+
+        #[unsafe(method(addPicture:))]
+        fn add_picture(&self, _s: Option<&AnyObject>) {
+            self.choose_picture();
+        }
+
+        #[unsafe(method(slide:))]
+        fn slide(&self, c: &NSSlider) {
+            self.slid(c);
+        }
+
+        #[unsafe(method(pickRatio:))]
+        fn pick_ratio(&self, p: &NSPopUpButton) {
+            let ratio = chrome::RATIOS[p.indexOfSelectedItem().max(0) as usize].1;
+            self.reframe(|f| f.ratio = ratio);
+        }
+
+        #[unsafe(method(usePreset:))]
+        fn use_preset(&self, i: &NSMenuItem) {
+            if let Some((_, look)) = prefs::presets().get(i.tag() as usize) {
+                self.apply_look(look);
+            }
+        }
+
+        #[unsafe(method(usePrevious:))]
+        fn use_previous(&self, _s: Option<&AnyObject>) {
+            if let Some(look) = prefs::text(prefs::LAST_LOOK) {
+                self.apply_look(&look);
+            }
+        }
+
+        #[unsafe(method(startWith:))]
+        fn start_with(&self, i: &NSMenuItem) {
+            let name = usize::try_from(i.tag()).ok().and_then(|n| prefs::presets().get(n).map(|p| p.0.clone()));
+            prefs::set_text(prefs::START_PRESET, &name.unwrap_or_default());
+            self.sync();
+        }
+
+        #[unsafe(method(savePreset:))]
+        fn save_preset(&self, _s: Option<&AnyObject>) {
+            self.name_preset();
+        }
+
+        #[unsafe(method(deletePreset:))]
+        fn delete_preset(&self, _s: Option<&AnyObject>) {
+            self.remove_preset();
+        }
+
+        #[unsafe(method(showStyle:))]
+        fn show_style(&self, b: &NSButton) {
+            self.open_style(b);
+        }
+
+        #[unsafe(method(pickZoom:))]
+        fn pick_zoom(&self, i: &NSMenuItem) {
+            self.set_zoom((i.tag() > 0).then(|| i.tag() as f64 / 100.0));
+        }
+
+        #[unsafe(method(zoomIn:))]
+        fn zoom_in(&self, _s: Option<&AnyObject>) {
+            self.zoom_by(1.25);
+        }
+
+        #[unsafe(method(zoomOut:))]
+        fn zoom_out(&self, _s: Option<&AnyObject>) {
+            self.zoom_by(0.8);
+        }
+
+        #[unsafe(method(zoomToFit:))]
+        fn zoom_to_fit(&self, _s: Option<&AnyObject>) {
+            self.set_zoom(None);
+        }
+
+        #[unsafe(method(saveDocumentAs:))]
+        fn save_as(&self, _s: Option<&AnyObject>) {
+            self.ask_where_to_save();
+        }
+
+        #[unsafe(method(shareShot:))]
+        fn share(&self, b: &NSButton) {
+            self.open_share(b);
+        }
+
+        #[unsafe(method(pinShot:))]
+        fn pin(&self, _s: Option<&AnyObject>) {
+            if let Some(shot) = self.flatten() {
+                hud::pin(&shot);
+            }
+        }
+
+        #[unsafe(method(readText:))]
+        fn read_text(&self, _s: Option<&AnyObject>) {
+            self.commit_text();
+            hud::copy_text_from(&self.ivars().shot);
         }
 
         #[unsafe(method(pickColor:))]
         fn pick_color(&self, b: &NSButton) {
             self.set_color(b.tag() as usize);
+            self.close_style();
         }
 
         #[unsafe(method(pickWidth:))]
@@ -242,7 +382,7 @@ define_class!(
                 }
             });
             drop(s);
-            self.setNeedsDisplay(true);
+            self.sync();
         }
 
         #[unsafe(method(undo:))]
@@ -295,12 +435,16 @@ impl Canvas {
             typing: None,
             dirty: false,
             backdrop: None,
+            zoom: None,
+            pan: (0.0, 0.0),
         };
         let ivars = Ivars {
             shot,
             state: RefCell::new(state),
-            tools: RefCell::default(),
-            swatches: RefCell::default(),
+            art: render::Art::default(),
+            chrome: OnceCell::new(),
+            panel_open: Cell::new(false),
+            sliding: Cell::new(false),
             closing: Cell::new(false),
         };
         unsafe { msg_send![super(Self::alloc(mtm()).set_ivars(ivars)), initWithFrame: frame] }
@@ -311,19 +455,67 @@ impl Canvas {
         WIDTHS[i].0 * self.ivars().shot.scale
     }
 
+    /// The part of the image space on show: with the background, or the bare image while cropping.
     fn shown(&self, s: &State) -> Rect {
-        if s.tool == Tool::Crop { s.history.doc.full() } else { s.history.doc.visible() }
+        let doc = &s.history.doc;
+        if s.tool == Tool::Crop { doc.full() } else { doc.frame.layout(doc.visible()).canvas }
     }
 
     fn fit(&self, s: &State) -> Fit {
         let (v, b) = (self.shown(s), self.bounds().size);
-        let pad = 24.0;
-        let k = ((b.width - 2.0 * pad) / v.w)
-            .min((b.height - 2.0 * pad) / v.h)
+        let whole = ((b.width - 2.0 * PAD) / v.w)
+            .min((b.height - 2.0 * PAD) / v.h)
             .min(1.0 / self.ivars().shot.scale)
             .max(0.001);
-        let (x, y) = (((b.width - v.w * k) / 2.0).round(), ((b.height - v.h * k) / 2.0).round());
+        let k = s.zoom.map_or(whole, |z| z / self.ivars().shot.scale);
+        let x = ((b.width - v.w * k) / 2.0 + s.pan.0).round();
+        let y = ((b.height - v.h * k) / 2.0 + s.pan.1).round();
         Fit { k, dx: x - v.x * k, dy: y - v.y * k }
+    }
+
+    /// Limits panning to where the picture is larger than the window.
+    fn keep_in_view(&self, s: &mut State) {
+        let (v, b, k) = (self.shown(s), self.bounds().size, self.fit(s).k);
+        let slack = |have: f64, view: f64| ((have * k + 2.0 * PAD - view) / 2.0).max(0.0);
+        let (x, y) = (slack(v.w, b.width), slack(v.h, b.height));
+        s.pan = (s.pan.0.clamp(-x, x), s.pan.1.clamp(-y, y));
+    }
+
+    fn set_zoom(&self, z: Option<f64>) {
+        self.commit_text();
+        let mut s = self.ivars().state.borrow_mut();
+        let before = s.zoom.unwrap_or(self.fit(&s).k * self.ivars().shot.scale);
+        s.zoom = z.map(|z| z.clamp(0.1, 8.0));
+        // Keep the middle of the view where it is.
+        let grow = s.zoom.map_or(0.0, |z| z / before);
+        s.pan = (s.pan.0 * grow, s.pan.1 * grow);
+        self.keep_in_view(&mut s);
+        drop(s);
+        self.sync_zoom();
+        self.setNeedsDisplay(true);
+    }
+
+    fn zoom_by(&self, k: f64) {
+        let now = {
+            let s = self.ivars().state.borrow();
+            self.fit(&s).k * self.ivars().shot.scale
+        };
+        self.set_zoom(Some(now * k));
+    }
+
+    /// One undoable change to the background.
+    fn reframe(&self, f: impl FnOnce(&mut Frame)) {
+        self.commit_text();
+        let mut s = self.ivars().state.borrow_mut();
+        // The crop tool hides the background, so leave it to show the change.
+        if s.tool == Tool::Crop {
+            s.tool = Tool::Select;
+        }
+        s.history.edit(|d| f(&mut d.frame));
+        s.dirty = true;
+        prefs::set_text(prefs::LAST_LOOK, &s.history.doc.frame.encode());
+        drop(s);
+        self.sync();
     }
 
     fn image_point(&self, e: &NSEvent) -> Pt {
@@ -335,63 +527,106 @@ impl Canvas {
         let iv = self.ivars();
         let mut s = iv.state.borrow_mut();
         let fit = self.fit(&s);
-        let backing = self.window().map_or(2.0, |w| w.backingScaleFactor());
-        let full = s.history.doc.full();
-        let want = (
-            (full.w * fit.k * backing).round().max(1.0) as usize,
-            (full.h * fit.k * backing).round().max(1.0) as usize,
-        );
-        if s.backdrop.as_ref().is_none_or(|(size, _)| *size != want) {
-            let small = render::resample(&iv.shot.image, want.0, want.1);
-            s.backdrop = Some((want, ns_image(small.as_deref().unwrap_or(&iv.shot.image), 1.0)));
+        let v = self.shown(&s);
+        let plain = s.tool == Tool::Crop;
+        // Never more pixels than the screenshot has.
+        let k = (fit.k * self.window().map_or(2.0, |w| w.backingScaleFactor())).min(1.0);
+        let size = ((v.w * k).round() as usize, (v.h * k).round() as usize);
+        let doc = &s.history.doc;
+        let good = s.backdrop.as_ref().is_some_and(|b| {
+            b.plain == plain
+                && (plain || (b.frame == doc.frame && b.crop == doc.crop))
+                && (b.size == size || iv.sliding.get())
+        });
+        if !good && let Some(image) = render::backdrop(doc, &iv.shot.image, &iv.art, plain, k) {
+            let (frame, crop) = (doc.frame.clone(), doc.crop);
+            s.backdrop = Some(Backdrop { size, frame, crop, plain, image: ns_image(&image, 1.0) });
         }
         let s = &*s;
-        let Some((_, backdrop)) = &s.backdrop else { return };
-        let v = self.shown(s);
+        let doc = &s.history.doc;
+
+        if ui::is_dark() { NSColor::colorWithWhite_alpha(0.11, 1.0) } else { NSColor::whiteColor() }.set();
+        NSBezierPath::fillRect(self.bounds());
+        let area = fit.rect(v);
+        NSGraphicsContext::saveGraphicsState_class();
+        let shadow = NSShadow::new();
+        shadow.setShadowBlurRadius(10.0);
+        shadow.setShadowOffset(CGSize::new(0.0, -2.0));
+        shadow.setShadowColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.28)));
+        shadow.set();
+        if let Some(b) = &s.backdrop {
+            render::draw_image(&b.image, Rect::new(area.origin.x, area.origin.y, area.size.width, area.size.height));
+        }
+        NSGraphicsContext::restoreGraphicsState_class();
 
         NSGraphicsContext::saveGraphicsState_class();
-        NSBezierPath::clipRect(fit.rect(v));
+        NSBezierPath::clipRect(if plain { area } else { fit.rect(doc.crop.unwrap_or(v)) });
         let t = NSAffineTransform::transform();
         t.translateXBy_yBy(fit.dx, fit.dy);
         t.scaleBy(fit.k);
         t.concat();
         let skip = s.typing.as_ref().and_then(|t| t.index);
-        render::draw(&s.history.doc, &iv.shot.image, backdrop, s.draft.as_ref(), skip);
+        render::draw_items(doc, &iv.shot.image, s.draft.as_ref(), skip);
         NSGraphicsContext::restoreGraphicsState_class();
 
-        let accent = rgb(COLORS[4].0);
-        if s.tool == Tool::Crop {
+        if plain {
             let r = match s.drag {
                 Some(Drag::Crop(a, b)) => Rect::span(a, b).intersect(&v).unwrap_or(v),
-                _ => s.history.doc.visible(),
+                _ => doc.visible(),
             };
-            let shade = NSBezierPath::bezierPathWithRect(fit.rect(v));
-            shade.appendBezierPathWithRect(fit.rect(r));
-            shade.setWindingRule(NSWindingRule::EvenOdd);
-            NSColor::colorWithWhite_alpha(0.0, 0.55).set();
-            shade.fill();
-            NSColor::whiteColor().set();
-            let edge = NSBezierPath::bezierPathWithRect(fit.rect(r));
-            edge.setLineWidth(1.5);
-            edge.stroke();
+            self.paint_crop(area, fit.rect(r));
         }
-        if let Some(item) = s.selected.and_then(|i| s.history.doc.items.get(i)) {
+        if let Some(item) = s.selected.and_then(|i| doc.items.get(i)) {
+            let accent = NSColor::controlAccentColor();
             let handles = item.handles();
             if handles.is_empty() {
                 accent.set();
-                let b = fit.rect(item.bounds().grow(item.width));
-                let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(b, 4.0, 4.0);
+                let path = ui::rounded(fit.rect(item.bounds().grow(item.width)), 4.0);
                 path.setLineWidth(1.5);
                 path.stroke();
             }
             for h in handles {
                 let c = fit.to_view(h);
-                let dot = NSBezierPath::bezierPathWithOvalInRect(rect(c.x - 5.0, c.y - 5.0, 10.0, 10.0));
+                let dot = ui::rounded(rect(c.x - 5.0, c.y - 5.0, 10.0, 10.0), 5.0);
                 NSColor::whiteColor().set();
                 dot.fill();
                 accent.set();
                 dot.setLineWidth(2.0);
                 dot.stroke();
+            }
+        }
+    }
+
+    fn paint_crop(&self, all: NSRect, r: NSRect) {
+        let shade = NSBezierPath::bezierPathWithRect(all);
+        shade.appendBezierPathWithRect(r);
+        shade.setWindingRule(NSWindingRule::EvenOdd);
+        NSColor::colorWithWhite_alpha(0.0, 0.5).set();
+        shade.fill();
+        let (x, y, w, h) = (r.origin.x, r.origin.y, r.size.width, r.size.height);
+        NSColor::colorWithWhite_alpha(1.0, 0.45).set();
+        for i in 1..3 {
+            let (a, b) = (w * i as f64 / 3.0, h * i as f64 / 3.0);
+            NSBezierPath::fillRect(rect(x + a, y, 0.75, h));
+            NSBezierPath::fillRect(rect(x, y + b, w, 0.75));
+        }
+        NSColor::whiteColor().set();
+        let edge = NSBezierPath::bezierPathWithRect(r);
+        edge.setLineWidth(1.0);
+        edge.stroke();
+        let (long, thick) = (18.0_f64.min(w / 2.0).min(h / 2.0), 3.0);
+        for (cx, sx) in [(x, 1.0), (x + w, -1.0)] {
+            for (cy, sy) in [(y, 1.0), (y + h, -1.0)] {
+                let bar = |w: f64, h: f64| {
+                    rect(
+                        if sx > 0.0 { cx - thick } else { cx + thick - w },
+                        if sy > 0.0 { cy - thick } else { cy + thick - h },
+                        w,
+                        h,
+                    )
+                };
+                NSBezierPath::fillRect(bar(long, thick));
+                NSBezierPath::fillRect(bar(thick, long));
             }
         }
     }
@@ -535,7 +770,9 @@ impl Canvas {
             _ => {
                 let c = e.charactersIgnoringModifiers().and_then(|c| c.to_string().chars().next());
                 let Some(c) = c else { return false };
-                if let Some(t) = Tool::from_key(c) {
+                if c == 'g' {
+                    self.show_panel(!self.ivars().panel_open.get(), true);
+                } else if let Some(t) = Tool::from_key(c) {
                     self.set_tool(t);
                 } else if let Some(d) = c.to_digit(10).filter(|d| (1..=COLORS.len() as u32).contains(d)) {
                     self.set_color(d as usize - 1);
@@ -558,7 +795,7 @@ impl Canvas {
             NSBeep();
         }
         drop(s);
-        self.setNeedsDisplay(true);
+        self.sync();
     }
 
     fn set_tool(&self, t: Tool) {
@@ -569,7 +806,7 @@ impl Canvas {
         }
         s.tool = t;
         drop(s);
-        self.sync_toolbar();
+        self.sync();
         if let Some(w) = self.window() {
             w.invalidateCursorRectsForView(self);
             w.makeFirstResponder(Some(self));
@@ -583,29 +820,7 @@ impl Canvas {
         s.color = i;
         restyle(&mut s, |item| item.color = COLORS[i].0);
         drop(s);
-        self.sync_toolbar();
-        self.setNeedsDisplay(true);
-    }
-
-    fn sync_toolbar(&self) {
-        let s = self.ivars().state.borrow();
-        for (b, t) in self.ivars().tools.borrow().iter().zip(Tool::ALL) {
-            let on = t == s.tool;
-            let tint = if on { NSColor::controlAccentColor() } else { NSColor::labelColor() };
-            b.setContentTintColor(Some(&tint));
-            if let Some(l) = b.layer() {
-                let fill = if on { 0.18 } else { 0.0 };
-                l.setBackgroundColor(Some(&NSColor::controlAccentColor().colorWithAlphaComponent(fill).CGColor()));
-            }
-        }
-        for (i, b) in self.ivars().swatches.borrow().iter().enumerate() {
-            if let Some(l) = b.layer() {
-                let on = i == s.color;
-                l.setBorderWidth(if on { 3.0 } else { 1.0 });
-                let edge = if on { NSColor::controlAccentColor() } else { NSColor::tertiaryLabelColor() };
-                l.setBorderColor(Some(&edge.CGColor()));
-            }
-        }
+        self.sync();
     }
 
     fn type_text(&self, p: Pt, index: Option<usize>) {
@@ -670,14 +885,14 @@ impl Canvas {
         });
         s.dirty |= !empty || t.index.is_some();
         drop(s);
-        self.setNeedsDisplay(true);
+        self.sync();
         true
     }
 
     fn flatten(&self) -> Option<Rc<Shot>> {
         self.commit_text();
         let iv = self.ivars();
-        let image = render::export(&iv.state.borrow().history.doc, &iv.shot.image);
+        let image = render::export(&iv.state.borrow().history.doc, &iv.shot.image, &iv.art);
         match image {
             Some(i) => {
                 iv.state.borrow_mut().dirty = false;
@@ -703,105 +918,18 @@ impl Canvas {
         }
         r != NSAlertSecondButtonReturn
     }
-
-    fn build_toolbar(&self, width: f64) -> Retained<NSVisualEffectView> {
-        let m = mtm();
-        let bar = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(m), rect(0.0, 0.0, width, BAR));
-        bar.setMaterial(NSVisualEffectMaterial::HeaderView);
-        let button = |icon: &str, tip: &str, action: Sel, tag: usize, x: f64| {
-            let b = unsafe { NSButton::buttonWithImage_target_action(&symbol(icon, tip), Some(self), Some(action), m) };
-            b.setBordered(false);
-            b.setToolTip(Some(&ns(tip)));
-            b.setTag(tag as isize);
-            b.setFrame(rect(x, (BAR - 30.0) / 2.0, 30.0, 30.0));
-            b.setWantsLayer(true);
-            if let Some(l) = b.layer() {
-                l.setCornerRadius(7.0);
-            }
-            b
-        };
-        // Leaves room for the window's close and zoom buttons.
-        let mut x = 84.0;
-        for (i, t) in Tool::ALL.into_iter().enumerate() {
-            let (icon, name, key) = t.info();
-            let tip = format!("{name} ({})", key.to_ascii_uppercase());
-            let b = button(icon, &tip, sel!(pickTool:), i, x);
-            bar.addSubview(&b);
-            self.ivars().tools.borrow_mut().push(b);
-            x += 32.0;
-        }
-        x += 12.0;
-        for (i, (c, name)) in COLORS.into_iter().enumerate() {
-            let b = NSButton::initWithFrame(NSButton::alloc(m), rect(x, (BAR - 20.0) / 2.0, 20.0, 20.0));
-            b.setBordered(false);
-            b.setTitle(&ns(""));
-            b.setToolTip(Some(&ns(&format!("{name} ({})", i + 1))));
-            b.setAccessibilityLabel(Some(&ns(name)));
-            b.setTag(i as isize);
-            b.setWantsLayer(true);
-            if let Some(l) = b.layer() {
-                l.setCornerRadius(10.0);
-                l.setBackgroundColor(Some(&rgb(c).CGColor()));
-            }
-            unsafe {
-                b.setTarget(Some(self));
-                b.setAction(Some(sel!(pickColor:)));
-            }
-            bar.addSubview(&b);
-            self.ivars().swatches.borrow_mut().push(b);
-            x += 25.0;
-        }
-        x += 12.0;
-        let seg =
-            NSSegmentedControl::initWithFrame(NSSegmentedControl::alloc(m), rect(x, (BAR - 24.0) / 2.0, 96.0, 24.0));
-        seg.setSegmentCount(3);
-        for (i, (_, l)) in WIDTHS.iter().enumerate() {
-            seg.setLabel_forSegment(&ns(l), i as isize);
-            seg.setWidth_forSegment(28.0, i as isize);
-        }
-        seg.setSelectedSegment(1);
-        seg.setToolTip(Some(&ns("Line and text size")));
-        unsafe {
-            seg.setTarget(Some(self));
-            seg.setAction(Some(sel!(pickWidth:)));
-        }
-        bar.addSubview(&seg);
-
-        let mut x = width - 12.0;
-        let text = |title: &str, tip: &str, action: Sel, w: f64, x: &mut f64| {
-            let b = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(self), Some(action), m) };
-            *x -= w;
-            b.setFrame(rect(*x, (BAR - 30.0) / 2.0, w, 30.0));
-            b.setToolTip(Some(&ns(tip)));
-            b.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-            bar.addSubview(&b);
-            *x -= 4.0;
-            b
-        };
-        let copy = text("Copy", "Copy (⌘C)", sel!(copy:), 72.0, &mut x);
-        copy.setBezelColor(Some(&NSColor::controlAccentColor()));
-        text("Save", "Save (⌘S)", sel!(saveDocument:), 72.0, &mut x);
-        for (icon, tip, action) in
-            [("arrow.uturn.forward", "Redo (⇧⌘Z)", sel!(redo:)), ("arrow.uturn.backward", "Undo (⌘Z)", sel!(undo:))]
-        {
-            x -= 32.0;
-            let b = button(icon, tip, action, 0, x);
-            b.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-            bar.addSubview(&b);
-        }
-        self.sync_toolbar();
-        bar
-    }
 }
 
-const MIN_WIDTH: f64 = 960.0;
+/// Space around the picture.
+const PAD: f64 = 26.0;
+const MIN_WIDTH: f64 = 780.0;
 
 pub fn open(shot: Rc<Shot>) {
     let m = mtm();
     let screen = NSScreen::mainScreen(m).map(|s| s.visibleFrame()).unwrap_or(rect(0.0, 0.0, 1280.0, 800.0));
     let (w, h) = shot.size_pt();
-    let w = (w + 48.0).clamp(MIN_WIDTH, (screen.size.width * 0.92).max(MIN_WIDTH));
-    let h = (h + 48.0 + BAR).clamp(420.0, screen.size.height * 0.92);
+    let w = (w + 2.0 * PAD).clamp(MIN_WIDTH, (screen.size.width * 0.92).max(MIN_WIDTH));
+    let h = (h + 2.0 * PAD + BAR + FOOT).clamp(460.0, (screen.size.height * 0.92).max(460.0));
 
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
@@ -821,39 +949,42 @@ pub fn open(shot: Rc<Shot>) {
     window.setTitle(&ns(&shot.name));
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     window.setTitlebarAppearsTransparent(true);
-    window.setContentMinSize(CGSize::new(MIN_WIDTH, 360.0));
+    window.setContentMinSize(CGSize::new(MIN_WIDTH, 420.0));
     // A unified toolbar makes the title bar as tall as ours, which centres the window buttons in it.
     let spacer = NSToolbar::new(m);
     window.setToolbar(Some(&spacer));
     window.setToolbarStyle(NSWindowToolbarStyle::Unified);
 
-    let root = NSView::initWithFrame(NSView::alloc(m), rect(0.0, 0.0, w, h));
-    let canvas = Canvas::new(shot, rect(0.0, 0.0, w, h - BAR));
-    let both = NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable;
-    canvas.setAutoresizingMask(both);
-    let bar = canvas.build_toolbar(w);
-    bar.setFrameOrigin(CGPoint::new(0.0, h - BAR));
-    bar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin);
+    let root = ui::glass(rect(0.0, 0.0, w, h), NSVisualEffectMaterial::Sidebar);
+    let canvas = Canvas::new(shot, rect(0.0, FOOT, w, h - BAR - FOOT));
+    canvas.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    canvas.setClipsToBounds(true);
     root.addSubview(&canvas);
-    root.addSubview(&bar);
+    canvas.build_chrome(&root);
     window.setContentView(Some(&root));
     window.setContentSize(CGSize::new(w, h));
     window.setDelegate(Some(ProtocolObject::from_ref(&*canvas)));
+    window.setOpaque(false);
+    window.setBackgroundColor(Some(&NSColor::clearColor()));
     window.center();
 
+    canvas.start_with_preset();
     app::activate();
     window.makeKeyAndOrderFront(None);
     window.makeFirstResponder(Some(&canvas));
     WINDOWS.with_borrow_mut(|l| l.push(window));
 }
 
+fn newest() -> Option<Retained<Canvas>> {
+    let window = WINDOWS.with_borrow(|l| l.last().cloned())?;
+    window.contentView()?.subviews().iter().find_map(|v| v.downcast::<Canvas>().ok())
+}
+
 /// Fills the newest editor with one of everything, for the demo mode used by CI.
 pub fn demo() {
-    let canvas = WINDOWS.with_borrow(|l| {
-        let views = l.last()?.contentView()?.subviews();
-        views.iter().find_map(|v| v.downcast::<Canvas>().ok())
-    });
-    let Some(c) = canvas else { return };
+    let Some(c) = newest() else { return };
     let drag = |t: Tool, color: usize, pts: &[(f64, f64)]| {
         c.set_tool(t);
         c.set_color(color);
@@ -863,6 +994,7 @@ pub fn demo() {
         c.ivars().state.borrow_mut().selected = None;
     };
     drag(Tool::Rect, 4, &[(80.0, 80.0), (420.0, 220.0)]);
+    drag(Tool::Fill, 6, &[(440.0, 250.0), (520.0, 300.0)]);
     drag(Tool::Ellipse, 3, &[(500.0, 80.0), (760.0, 220.0)]);
     drag(Tool::Blur, 0, &[(130.0, 92.0), (230.0, 108.0)]);
     drag(Tool::Highlight, 2, &[(80.0, 460.0), (250.0, 460.0), (520.0, 460.0)]);
@@ -884,7 +1016,19 @@ pub fn demo() {
 
 /// The flattened result of the newest editor, for the demo mode.
 pub fn demo_export() -> Option<Rc<Shot>> {
-    let window = WINDOWS.with_borrow(|l| l.last().cloned())?;
-    let canvas = window.contentView()?.subviews().iter().find_map(|v| v.downcast::<Canvas>().ok())?;
-    canvas.flatten()
+    newest()?.flatten()
+}
+
+/// Opens the background panel with a fill, by its place in the panel, for the demo mode.
+pub fn demo_background(fill: isize) {
+    let Some(c) = newest() else { return };
+    c.show_panel(true, false);
+    c.choose_fill(fill);
+}
+
+/// Opens the colour and size popover, for the demo mode.
+pub fn demo_style() {
+    if let Some(c) = newest() {
+        c.demo_style();
+    }
 }

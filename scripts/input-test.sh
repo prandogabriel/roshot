@@ -60,6 +60,21 @@ osascript -e 'set the clipboard to "empty"'
 check "annotated copy" "$(clip)" 661x433
 n=$(red); check "annotations are in it ($n red pixels)" "$([[ ${n:-0} -gt 400 ]] && echo yes)" yes
 cp /tmp/clip.png "$out/11-annotated.png" 2>/dev/null
+
+echo "Background panel"
+copied() { osascript -e 'set the clipboard to "empty"'; /tmp/input key:8+cmd wait:1200; clip; }
+/tmp/input clickin:143,26 wait:700 clickin:32,181 wait:600
+screencapture -x "$out/10b-background.png"
+framed=$(copied); cp /tmp/clip.png "$out/11b-framed.png" 2>/dev/null
+check "a background makes the picture larger ($framed)" "$([[ ${framed%x*} -gt 661 && ${framed#*x} -gt 433 ]] && echo yes)" yes
+/tmp/input clickin:80,487 wait:500
+wider=$(copied)
+screencapture -x "$out/10c-padding.png"
+check "the padding slider changes it ($wider)" "$([[ "$wider" == *x* && "$wider" != "$framed" ]] && echo yes)" yes
+/tmp/input key:6+cmd wait:400
+check "one undo takes the slider back" "$(copied)" "$framed"
+/tmp/input key:6+cmd wait:400
+check "the next undo removes the background" "$(copied)" 661x433
 /tmp/input key:13+cmd wait:800
 
 echo "Shift locks to a square, a swipe dismisses"

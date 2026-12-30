@@ -2,7 +2,7 @@
 mod aim;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only the Mac app uses it.
 mod keys;
-#[allow(dead_code)] // The background model lands before the panel that uses it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only the Mac code uses it.
 mod model;
 
 #[cfg(target_os = "macos")]

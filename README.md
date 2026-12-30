@@ -36,6 +36,8 @@ After a capture, a preview appears in the corner. Hover it to copy, save, annota
 
 In the editor, each tool has a key: `V` select, `C` crop, `A` arrow, `L` line, `R` rectangle, `O` ellipse, `P` pen, `H` highlighter, `T` text, `N` counter, `B` pixelate. `1` to `7` pick a colour, and Shift keeps lines straight and boxes square.
 
+`G` opens the background panel: gradients, your desktop picture, your own picture, a blur or a plain colour, with padding, inset, corners, shadow and a fixed ratio. Save a look you like as a preset, and choose one that every new screenshot starts with. Zoom with a pinch or ⌘ and scroll. ⌘S saves to your folder and ⇧⌘S asks where. **Drag Me** drops the finished picture into another app.
+
 ## Develop
 
 - `src/model.rs` is the annotation document: geometry, hit testing, undo. It has no platform code, like `src/keys.rs`, so `cargo test` runs anywhere.

@@ -187,7 +187,14 @@ fn build_main_menu() {
                 ("Quit Roshot", sel!(terminate:), "q"),
             ][..],
         ),
-        ("File", &[("Save", sel!(saveDocument:), "s"), ("Close", sel!(performClose:), "w")][..]),
+        (
+            "File",
+            &[
+                ("Save", sel!(saveDocument:), "s"),
+                ("Save As…", sel!(saveDocumentAs:), "S"),
+                ("Close", sel!(performClose:), "w"),
+            ][..],
+        ),
         (
             "Edit",
             &[
