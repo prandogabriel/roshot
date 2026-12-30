@@ -51,8 +51,14 @@ const SHIFT: u32 = 0x0200;
 const OPTION: u32 = 0x0800;
 
 /// Action, digit on the keyboard, virtual key code.
-pub const KEYS: [(Action, char, u32); 4] =
-    [(Action::Screen, '3', 0x14), (Action::Area, '4', 0x15), (Action::Window, '5', 0x17), (Action::Text, '6', 0x16)];
+pub const KEYS: [(Action, char, u32); 6] = [
+    (Action::Screen, '3', 0x14),
+    (Action::Area, '4', 0x15),
+    (Action::Window, '5', 0x17),
+    (Action::Text, '6', 0x16),
+    (Action::RecordArea, '7', 0x1A),
+    (Action::RecordScreen, '8', 0x1C),
+];
 
 thread_local!(static REGISTERED: RefCell<Vec<Ref>> = const { RefCell::new(vec![]) });
 

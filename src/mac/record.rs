@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use block2::RcBlock;
-use dispatch2::{DispatchQueue, DispatchRetained, DispatchTime};
+use dispatch2::{DispatchQoS, DispatchQueue, DispatchRetained, DispatchTime, GlobalQueueIdentifier};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
@@ -329,7 +329,8 @@ fn samples(buffer: &CMSampleBuffer) -> Option<Vec<Frame>> {
     if !floats || format.mSampleRate != RATE as f64 {
         return None;
     }
-    let mut list = List { count: 0, buffers: [AudioBuffer { mNumberChannels: 0, mDataByteSize: 0, mData: null_mut() }; MOST] };
+    let mut list =
+        List { count: 0, buffers: [AudioBuffer { mNumberChannels: 0, mDataByteSize: 0, mData: null_mut() }; MOST] };
     let mut block = null_mut();
     let status = unsafe {
         buffer.audio_buffer_list_with_retained_block_buffer(
@@ -407,6 +408,10 @@ impl Tap {
     }
 }
 
+fn background() -> DispatchRetained<DispatchQueue> {
+    DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::UserInitiated))
+}
+
 /// Opens the default microphone. Can take a moment, so not for the main thread.
 fn open_microphone(tap: &Tap, queue: &DispatchQueue) -> Result<Retained<AVCaptureSession>, String> {
     let why = |e: Retained<NSError>| e.localizedDescription().to_string();
@@ -475,14 +480,14 @@ pub fn start(o: Options, done: impl FnOnce(Result<Recording, String>) + 'static)
         }
         // The microphone goes first, so that the start of what is said is not lost.
         let queue = r.queue.clone();
-        let job = Carry::new((r.tap.clone(), queue.clone(), move |mic: Result<_, String>| {
+        let job = Carry::new((r.tap.clone(), queue, move |mic: Result<_, String>| {
             match mic {
                 Ok(m) => r.microphone = Some(m),
                 Err(e) => super::hud::toast(&format!("Recording without the microphone. {e}")),
             }
             r.run(done);
         }));
-        queue.exec_async(move || {
+        background().exec_async(move || {
             let (tap, queue, next) = job.take();
             let both = Carry::new((open_microphone(&tap, &queue), next, tap));
             on_main(move || {
@@ -599,9 +604,9 @@ impl Recording {
     fn close_sources(&mut self) {
         unsafe { self.stream.stopCaptureWithCompletionHandler(None) };
         if let Some(m) = self.microphone.take() {
-            // Waits for the device, so not on the main thread.
+            // Waits for the device, so not on the main thread, nor on the queue that it delivers to.
             let m = Carry::new(m);
-            self.queue.exec_async(move || unsafe { m.take().stopRunning() });
+            background().exec_async(move || unsafe { m.take().stopRunning() });
         }
     }
 

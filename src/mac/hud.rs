@@ -1,6 +1,7 @@
 //! Floating pieces: the preview that appears after a capture, pinned shots and short messages.
 
 use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use objc2::rc::Retained;
@@ -40,6 +41,7 @@ const EDIT: isize = 2;
 const PIN: isize = 3;
 const TEXT: isize = 4;
 const CLOSE: isize = 5;
+const TRASH: isize = 6;
 
 /// Fades a view in and out. A newer fade takes over from one that is still running.
 struct Fader {
@@ -147,7 +149,9 @@ fn round(view: &NSView, radius: f64) {
 }
 
 struct PreviewIvars {
+    /// A recording's first picture if there is a `recording`.
     shot: Rc<Shot>,
+    recording: Option<PathBuf>,
     controls: Fader,
     down: Cell<Option<CGPoint>>,
     turns: Rc<Cell<u64>>,
@@ -227,13 +231,14 @@ define_class!(
 );
 
 impl PreviewView {
-    fn new(shot: Rc<Shot>) -> Retained<Self> {
+    fn new(shot: Rc<Shot>, recording: Option<PathBuf>) -> Retained<Self> {
         let frame = rect(0.0, 0.0, WIDTH, HEIGHT);
         let controls = plain_view(frame);
         // White buttons with dark icons on a dark blur read well on any picture, in light and dark mode.
         ui::pin_appearance(&controls, false);
         let ivars = PreviewIvars {
             shot: shot.clone(),
+            recording,
             controls: Fader::new(controls.clone()),
             down: Cell::new(None),
             turns: Rc::default(),
@@ -270,6 +275,11 @@ impl PreviewView {
             this.addSubview(&front);
         }
 
+        let film = this.ivars().recording.is_some();
+        if film {
+            this.addSubview(&play_badge());
+        }
+
         controls.addSubview(&blur(frame));
         let shade = plain_view(frame);
         if let Some(l) = shade.layer() {
@@ -279,14 +289,22 @@ impl PreviewView {
         let (mid, w) = (WIDTH / 2.0, 84.0);
         let (r, t) = (WIDTH - 34.0, HEIGHT - 34.0);
         let title = || Look::Title { accent: false };
-        for (look, label, tag, frame) in [
+        let film_buttons = [
+            (title(), "Copy", COPY, rect(mid - w / 2.0, HEIGHT / 2.0 + 4.0, w, ui::CONTROL)),
+            (title(), "Show (in Finder)", SAVE, rect(mid - w / 2.0, HEIGHT / 2.0 - 32.0, w, ui::CONTROL)),
+            (Look::Round("xmark"), "Close", CLOSE, rect(8.0, t, 26.0, 26.0)),
+            (Look::Round("play.fill"), "Play", EDIT, rect(r, t, 26.0, 26.0)),
+            (Look::Round("trash"), "Move to Trash", TRASH, rect(8.0, 8.0, 26.0, 26.0)),
+        ];
+        let buttons = [
             (title(), "Copy", COPY, rect(mid - w / 2.0, HEIGHT / 2.0 + 4.0, w, ui::CONTROL)),
             (title(), "Save", SAVE, rect(mid - w / 2.0, HEIGHT / 2.0 - 32.0, w, ui::CONTROL)),
             (Look::Round("xmark"), "Close", CLOSE, rect(8.0, t, 26.0, 26.0)),
             (Look::Round("pencil"), "Annotate", EDIT, rect(r, t, 26.0, 26.0)),
             (Look::Round("pin.fill"), "Pin to screen", PIN, rect(8.0, 8.0, 26.0, 26.0)),
             (Look::Round("text.viewfinder"), "Copy text", TEXT, rect(r, 8.0, 26.0, 26.0)),
-        ] {
+        ];
+        for (look, label, tag, frame) in if film { film_buttons.to_vec() } else { buttons.to_vec() } {
             controls.addSubview(&Button::new(look, label, frame, &this, sel!(pressed:), tag));
         }
         this.addSubview(&controls);
@@ -295,6 +313,10 @@ impl PreviewView {
     }
 
     fn act(&self, tag: isize) {
+        if let Some(path) = &self.ivars().recording {
+            act_on_file(path, tag);
+            return self.dismiss();
+        }
         let shot = self.ivars().shot.clone();
         match tag {
             COPY => shot.copy(|ok| toast(if ok { "Copied" } else { "Could not copy the image" })),
@@ -309,7 +331,8 @@ impl PreviewView {
 
     fn drag_out(&self, e: &NSEvent) {
         let shot = &self.ivars().shot;
-        let path = match shot.temp_file() {
+        let file = self.ivars().recording.clone().map_or_else(|| shot.temp_file(), Ok);
+        let path = match file {
             Ok(p) => p,
             Err(err) => return toast(&err),
         };
@@ -436,13 +459,58 @@ fn layout() {
     }
 }
 
+fn act_on_file(path: &Path, tag: isize) {
+    let url = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
+    let files = NSArray::from_retained_slice(std::slice::from_ref(&url));
+    let workspace = NSWorkspace::sharedWorkspace();
+    match tag {
+        COPY => {
+            let pb = NSPasteboard::generalPasteboard();
+            pb.clearContents();
+            let ok = pb.writeObjects(&NSArray::from_slice(&[ProtocolObject::from_ref(&*url)]));
+            toast(if ok { "Copied" } else { "Could not copy the recording" });
+        }
+        SAVE => workspace.activateFileViewerSelectingURLs(&files),
+        EDIT => {
+            workspace.openURL(&url);
+        }
+        TRASH => workspace.recycleURLs_completionHandler(&files, None),
+        _ => {}
+    }
+}
+
+/// Tells a recording from a screenshot at a glance.
+fn play_badge() -> Retained<NSView> {
+    const SIZE: f64 = 44.0;
+    let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(36.0, unsafe { NSFontWeightRegular });
+    let image = symbol("play.circle.fill", "Recording").imageWithSymbolConfiguration(&config).unwrap_or_default();
+    let v = NSImageView::imageViewWithImage(&image, mtm());
+    v.setContentTintColor(Some(&NSColor::whiteColor()));
+    v.setFrame(rect((WIDTH - SIZE) / 2.0, (HEIGHT - SIZE) / 2.0, SIZE, SIZE));
+    let shadow = NSShadow::new();
+    shadow.setShadowBlurRadius(6.0);
+    shadow.setShadowColor(Some(&NSColor::colorWithWhite_alpha(0.0, 0.5)));
+    v.setWantsLayer(true);
+    v.setShadow(Some(&shadow));
+    Retained::into_super(Retained::into_super(v))
+}
+
 pub fn preview(shot: Rc<Shot>, screen: Option<Retained<NSScreen>>) {
+    card(PreviewView::new(shot, None), screen);
+}
+
+/// A finished recording, with its first picture.
+pub fn recording(path: PathBuf, first: Rc<Shot>, screen: Option<Retained<NSScreen>>) {
+    card(PreviewView::new(first, Some(path)), screen);
+}
+
+fn card(view: Retained<PreviewView>, screen: Option<Retained<NSScreen>>) {
     let screen = screen.or_else(|| NSScreen::mainScreen(mtm()));
     let o = screen.map(|s| s.visibleFrame().origin).unwrap_or_default();
     let panel = KeyPanel::new(rect(o.x + EDGE - TRAVEL, o.y + EDGE, WIDTH, HEIGHT), HUD_LEVEL);
     panel.setHasShadow(true);
     panel.setBecomesKeyOnlyIfNeeded(true);
-    panel.setContentView(Some(&PreviewView::new(shot)));
+    panel.setContentView(Some(&view));
     panel.setAlphaValue(0.0);
     panel.orderFrontRegardless();
     let oldest = PREVIEWS.with_borrow_mut(|l| {

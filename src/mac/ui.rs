@@ -21,6 +21,7 @@ pub const GAP: f64 = 8.0;
 /// Corner radius of floating cards such as the capture preview.
 pub const CARD_RADIUS: f64 = 14.0;
 
+#[derive(Clone)]
 pub enum Look {
     /// Icon that sits inside a [`Capsule`] with its siblings.
     Tool(&'static str),

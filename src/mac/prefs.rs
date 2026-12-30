@@ -7,11 +7,13 @@ use super::util::ns;
 pub const COPY: &str = "copyAfterCapture";
 pub const SOUND: &str = "playSound";
 pub const SYSTEM_KEYS: &str = "useCommandShift";
+pub const RECORD_SYSTEM: &str = "recordSystemSound";
+pub const RECORD_MICROPHONE: &str = "recordMicrophone";
 pub const WELCOMED: &str = "welcomed";
 const DIR: &str = "saveFolder";
 
 fn default(key: &str) -> bool {
-    matches!(key, COPY | SOUND)
+    matches!(key, COPY | SOUND | RECORD_SYSTEM)
 }
 
 pub fn get(key: &str) -> bool {

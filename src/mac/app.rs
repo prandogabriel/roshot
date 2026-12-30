@@ -8,15 +8,16 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_core_foundation::CGRect;
-use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
+use objc2_core_graphics::{CGDisplayBounds, CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSURL};
+use objc2_screen_capture_kit::SCWindow;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use super::capture::{self, Frozen};
 use super::overlay::{self, Picked};
 use super::shot::Shot;
 use super::util::*;
-use super::{demo, hotkeys, hud, prefs};
+use super::{demo, hotkeys, hud, prefs, recbar};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
@@ -25,6 +26,8 @@ pub enum Action {
     Screen,
     Text,
     Repeat,
+    RecordArea,
+    RecordScreen,
 }
 
 thread_local! {
@@ -35,6 +38,7 @@ thread_local! {
 
 struct Ivars {
     status: OnceCell<Retained<NSStatusItem>>,
+    menu: OnceCell<Retained<NSMenu>>,
     toggles: RefCell<Vec<(&'static str, Retained<NSMenuItem>)>>,
     shortcuts: RefCell<Vec<(char, Retained<NSMenuItem>)>>,
 }
@@ -54,6 +58,15 @@ define_class!(
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn launched(&self, _n: &NSNotification) {
             self.start();
+        }
+
+        // Quitting must not lose the recording that is running.
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn should_terminate(&self, _a: &NSApplication) -> NSApplicationTerminateReply {
+            let wait = recbar::finish_then(|| {
+                NSApplication::sharedApplication(mtm()).replyToApplicationShouldTerminate(true);
+            });
+            if wait { NSApplicationTerminateReply::TerminateLater } else { NSApplicationTerminateReply::TerminateNow }
         }
 
         // Opening the app again while it runs, for example from Spotlight, should visibly do something.
@@ -84,10 +97,17 @@ define_class!(
                 1 => Action::Window,
                 2 => Action::Screen,
                 3 => Action::Text,
-                _ => Action::Repeat,
+                4 => Action::Repeat,
+                5 => Action::RecordArea,
+                _ => Action::RecordScreen,
             };
             // Give the menu time to fade out of the picture.
             after(220, move || perform(action));
+        }
+
+        #[unsafe(method(stopRecording:))]
+        fn stop_recording(&self, _s: Option<&AnyObject>) {
+            recbar::stop();
         }
 
         #[unsafe(method(toggle:))]
@@ -181,10 +201,15 @@ impl Delegate {
             ("Capture Screen", "display", Action::Screen),
             ("Copy Text from Screen", "text.viewfinder", Action::Text),
             ("Repeat Last Area", "arrow.clockwise", Action::Repeat),
+            ("Record Area", "record.circle", Action::RecordArea),
+            ("Record Screen", "menubar.dock.rectangle.badge.record", Action::RecordScreen),
         ]
         .into_iter()
         .enumerate()
         {
+            if action == Action::RecordArea {
+                menu.addItem(&NSMenuItem::separatorItem(mtm()));
+            }
             let item = add(title, Some(icon), sel!(capture:));
             item.setTag(i as isize);
             if let Some((_, key, _)) = hotkeys::KEYS.iter().find(|(a, ..)| *a == action) {
@@ -202,19 +227,39 @@ impl Delegate {
             self.ivars().toggles.borrow_mut().push((key, item));
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm()));
-        add("Open Screenshots Folder", None, sel!(openFolder:));
+        add("Open Captures Folder", None, sel!(openFolder:));
         add("Change Folder…", None, sel!(chooseFolder:));
         menu.addItem(&NSMenuItem::separatorItem(mtm()));
         menu.addItem(&menu_item("Quit OpenShot", sel!(terminate:), "q"));
 
         let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSSquareStatusItemLength);
-        if let Some(b) = status.button(mtm()) {
-            let icon = symbol("camera.viewfinder", "OpenShot");
-            icon.setTemplate(true);
-            b.setImage(Some(&icon));
-        }
-        status.setMenu(Some(&menu));
         let _ = self.ivars().status.set(status);
+        let _ = self.ivars().menu.set(menu);
+        self.show_recording(None);
+    }
+
+    fn show_recording(&self, time: Option<&str>) {
+        let Some(status) = self.ivars().status.get() else { return };
+        let Some(b) = status.button(mtm()) else { return };
+        let (icon, text) = match time {
+            Some(_) => ("stop.circle.fill", "Stop Recording"),
+            None => ("camera.viewfinder", "OpenShot"),
+        };
+        // Without a menu, a click goes to the button's action.
+        let menu = if time.is_some() { None } else { self.ivars().menu.get() };
+        status.setMenu(menu.map(|m| &**m));
+        unsafe {
+            b.setTarget(Some(self));
+            b.setAction(Some(sel!(stopRecording:)));
+        }
+        let image = symbol(icon, text);
+        image.setTemplate(true);
+        b.setImage(Some(&image));
+        b.setImagePosition(NSCellImagePosition::ImageLeading);
+        b.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(12.0, unsafe { NSFontWeightRegular })));
+        b.setTitle(&ns(&time.map(|t| format!(" {t}")).unwrap_or_default()));
+        b.setToolTip(Some(&ns(text)));
+        status.setLength(if time.is_some() { NSVariableStatusItemLength } else { NSSquareStatusItemLength });
     }
 }
 
@@ -253,6 +298,15 @@ fn build_main_menu() {
     NSApplication::sharedApplication(mtm()).setMainMenu(Some(&bar));
 }
 
+/// Turns the menu bar item into a stop button with the time, and back.
+pub fn show_recording(time: Option<&str>) {
+    DELEGATE.with(|d| {
+        if let Some(d) = d.get() {
+            d.show_recording(time);
+        }
+    });
+}
+
 /// Shows the app in the Dock and brings it forward, for the editor.
 pub fn activate() {
     let app = NSApplication::sharedApplication(mtm());
@@ -261,7 +315,7 @@ pub fn activate() {
     app.activateIgnoringOtherApps(true);
 }
 
-fn alert(title: &str, text: &str, buttons: &[&str]) -> bool {
+pub fn alert(title: &str, text: &str, buttons: &[&str]) -> bool {
     #[allow(deprecated)]
     NSApplication::sharedApplication(mtm()).activateIgnoringOtherApps(true);
     let a = NSAlert::new(mtm());
@@ -340,10 +394,22 @@ fn screen_with(id: u32) -> Option<Retained<NSScreen>> {
 
 pub fn perform(action: Action) {
     // A second press while the first is still working would stack two overlays.
-    if BUSY.get() || overlay::is_open() || !ensure_permission() {
+    if BUSY.get() || overlay::is_open() {
+        return;
+    }
+    if matches!(action, Action::RecordArea | Action::RecordScreen) && recbar::advance() {
+        return;
+    }
+    if !ensure_permission() {
         return;
     }
     let here = current_display();
+    if action == Action::RecordScreen {
+        if let Some(screen) = screen_with(here) {
+            recbar::open(screen, None);
+        }
+        return;
+    }
     let last = LAST_AREA.get();
     let only = match action {
         Action::Screen => Some(here),
@@ -365,6 +431,23 @@ pub fn perform(action: Action) {
 
 fn captured(action: Action, mut frozen: Vec<Frozen>, here: u32, last: Option<(u32, CGRect)>) {
     match action {
+        Action::RecordScreen => {}
+        Action::RecordArea => {
+            let screens: Vec<_> = frozen.iter().map(|f| f.screen.clone()).collect();
+            overlay::open(frozen, false, move |picked| {
+                let (id, area) = match picked {
+                    Some(Picked::Area { display, rect, .. }) => (display, rect),
+                    Some(Picked::Window(w)) => match window_area(&w, &screens) {
+                        Some(found) => found,
+                        None => return,
+                    },
+                    None => return,
+                };
+                if let Some(screen) = screen_with(id) {
+                    recbar::open(screen, Some(area));
+                }
+            });
+        }
         Action::Screen => {
             let f = frozen.remove(0);
             deliver(Shot::new(f.image, f.scale), Some(f.screen));
@@ -399,6 +482,20 @@ fn captured(action: Action, mut frozen: Vec<Frozen>, here: u32, last: Option<(u3
     }
 }
 
+/// The display that shows most of a window, and the window's place on it from the bottom left.
+fn window_area(w: &SCWindow, screens: &[Retained<NSScreen>]) -> Option<(u32, CGRect)> {
+    let f = unsafe { w.frame() };
+    let overlap = |a: CGRect| {
+        let side = |a0: f64, al: f64, b0: f64, bl: f64| ((a0 + al).min(b0 + bl) - a0.max(b0)).max(0.0);
+        side(a.origin.x, a.size.width, f.origin.x, f.size.width)
+            * side(a.origin.y, a.size.height, f.origin.y, f.size.height)
+    };
+    let displays = screens.iter().map(|s| capture::display_id(s)).map(|id| (id, CGDisplayBounds(id)));
+    let (id, d) = displays.max_by(|a, b| overlap(a.1).total_cmp(&overlap(b.1)))?;
+    let y = d.size.height - (f.origin.y - d.origin.y) - f.size.height;
+    Some((id, rect(f.origin.x - d.origin.x, y, f.size.width, f.size.height)))
+}
+
 fn deliver(shot: Rc<Shot>, screen: Option<Retained<NSScreen>>) {
     if prefs::get(prefs::SOUND) {
         let path = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif";
@@ -421,6 +518,7 @@ pub fn run() {
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let delegate = Delegate::alloc(mtm()).set_ivars(Ivars {
         status: OnceCell::new(),
+        menu: OnceCell::new(),
         toggles: RefCell::default(),
         shortcuts: RefCell::default(),
     });

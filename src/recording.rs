@@ -46,7 +46,7 @@ impl Clock {
     pub fn at(&self, t: f64) -> Option<f64> {
         let start = self.start?;
         let kept = t >= self.resumed && self.paused.is_none_or(|p| t <= p);
-        kept.then(|| t - start - self.left_out)
+        kept.then_some(t - start - self.left_out)
     }
 
     /// Length of the recording so far.

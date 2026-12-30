@@ -30,10 +30,10 @@ if [[ -z "$identity" ]]; then
   identity=$(security find-identity -v -p codesigning | sed -n 's/.*) \([0-9A-F]\{40\}\) .*/\1/p' | head -1)
 fi
 if [[ -n "$identity" && "$identity" != "-" ]]; then
-  codesign --force --options runtime --sign "$identity" "$app"
+  codesign --force --options runtime --entitlements assets/entitlements.plist --sign "$identity" "$app"
   echo "Signed with a certificate: macOS will remember the screen permission across updates."
 else
-  codesign --force --sign - "$app"
+  codesign --force --entitlements assets/entitlements.plist --sign - "$app"
   echo "Signed ad hoc: macOS will ask for the screen permission again after each update."
 fi
 codesign --verify --strict "$app"
