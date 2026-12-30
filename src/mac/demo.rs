@@ -2,10 +2,12 @@
 //! CI uses it to show that the app launches, captures, draws and exports on a Mac.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use objc2_app_kit::NSApplication;
 use objc2_core_foundation::CGPoint;
 
+use super::shot::Shot;
 use super::util::*;
 use super::{capture, editor, hud, ocr, overlay, shot};
 
@@ -50,38 +52,62 @@ pub fn run() {
         });
 
         let target = frozen[0].windows.first().map(|w| w.window.clone());
+        let strip = overlay::crop(&frozen[0], rect(80.0, 640.0, 660.0, 60.0));
+        let part = overlay::crop(&frozen[0], rect(80.0, 460.0, 420.0, 256.0));
         overlay::open(frozen, false, |_| {});
-        // Ends on the sample text, so the picture also shows that the loupe is the right way up.
-        overlay::demo(CGPoint::new(420.0, 420.0), CGPoint::new(135.0, 676.0));
-        after(700, move || {
-            photo("2-area.png");
-            overlay::demo_close();
-            after(300, move || {
+        overlay::demo_aim(CGPoint::new(560.0, 330.0));
+        after(500, move || {
+            photo("2a-aim.png");
+            // Ends on the sample text, so the picture also shows that the loupe is the right way up.
+            overlay::demo(CGPoint::new(420.0, 420.0), CGPoint::new(135.0, 676.0));
+            after(700, move || {
+                photo("2-area.png");
+                overlay::demo_close();
                 if let Some(w) = target {
                     capture::window(&w, |r| match r {
                         Ok(s) => s.with_png(|png| write("3-window.png", png)),
                         Err(e) => fail(&e),
                     });
                 }
-                hud::preview(first.clone(), None);
-                hud::demo_hover();
-                hud::toast("Copied");
-                after(900, move || {
-                    photo("4-preview.png");
-                    editor::open(first);
-                    after(700, || {
-                        editor::demo();
-                        after(700, || {
-                            photo("5-editor.png");
-                            let out = editor::demo_export().unwrap_or_else(|| fail("export"));
-                            out.with_png(|png| {
-                                write("6-export.png", png);
-                                println!("demo ok");
-                                after(1000, || NSApplication::sharedApplication(mtm()).terminate(None));
-                            });
-                        });
-                    });
-                });
+                after(300, move || floating(first, strip, part));
+            });
+        });
+    });
+}
+
+fn floating(first: Rc<Shot>, strip: Option<Rc<Shot>>, part: Option<Rc<Shot>>) {
+    hud::preview(first.clone(), None);
+    hud::demo_hover();
+    hud::toast("Copied");
+    after(900, move || {
+        photo("4-preview.png");
+        hud::demo_clear();
+        if let (Some(strip), Some(part)) = (strip, part) {
+            hud::preview(strip, None);
+            hud::preview(part.clone(), None);
+            hud::pin(&part);
+        }
+        hud::demo_pin_hover();
+        hud::toast("Could not save: the disk is full");
+        after(900, move || {
+            photo("4b-floating.png");
+            hud::demo_clear();
+            edit(first);
+        });
+    });
+}
+
+fn edit(first: Rc<Shot>) {
+    editor::open(first);
+    after(700, || {
+        editor::demo();
+        after(700, || {
+            photo("5-editor.png");
+            let out = editor::demo_export().unwrap_or_else(|| fail("export"));
+            out.with_png(|png| {
+                write("6-export.png", png);
+                println!("demo ok");
+                after(1000, || NSApplication::sharedApplication(mtm()).terminate(None));
             });
         });
     });
