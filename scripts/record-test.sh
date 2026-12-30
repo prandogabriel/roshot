@@ -13,7 +13,7 @@ check() { if [[ "$2" == yes ]]; then echo "ok    $1"; else echo "FAIL  $1"; fail
 is() { python3 -I -c 'import sys; print("yes" if eval(sys.argv[1]) else "no")' "$1"; }
 newest() { ls -t "$HOME"/Pictures/*/*Recording*.mp4 2>/dev/null | head -1; }
 # Describes the newest recording as shell variables.
-look() { local f; f=$(newest); cp "$f" "$out/$1.mp4"; line=$(/tmp/inspect "$f"); echo "      $1: $line, $(du -k "$f" | cut -f1) KB"; eval "$line"; }
+look() { local f; f=$(newest); tail -1 /tmp/app.log; cp "$f" "$out/$1.mp4"; line=$(/tmp/inspect "$f"); echo "      $1: $line, $(du -k "$f" | cut -f1) KB"; eval "$line"; }
 count() { ls "$HOME"/Pictures/*/*Recording*.mp4 2>/dev/null | wc -l | tr -d ' '; }
 
 python3 -I - <<'P'
@@ -21,8 +21,18 @@ import math, struct, wave
 w = wave.open("/tmp/tone.wav", "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
 w.writeframes(b"".join(struct.pack("<hh", *[int(9000 * math.sin(2 * math.pi * 440 * i / 48000))] * 2) for i in range(48000 * 3)))
 P
-system_profiler SPAudioDataType | sed -n '1,40p'
-setup() { osascript -e "tell application id \"$id\" to quit" >/dev/null 2>&1; sleep 1; defaults write "$id" recordSystemSound -bool "$1"; defaults write "$id" recordMicrophone -bool "$2"; open "$app"; sleep 2; }
+# Proves that the virtual device works before blaming the app.
+cat > /tmp/listen.swift <<'S'
+import AVFoundation
+let r = try! AVAudioRecorder(url: URL(fileURLWithPath: "/tmp/listen.wav"), settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1])
+r.isMeteringEnabled = true
+print("recording", r.record())
+var peak: Float = -160
+for _ in 0..<20 { Thread.sleep(forTimeInterval: 0.1); r.updateMeters(); peak = max(peak, r.peakPower(forChannel: 0)) }
+print("loopback peak", peak, "dB")
+S
+swiftc /tmp/listen.swift -o /tmp/listen && { afplay /tmp/tone.wav & /tmp/listen; wait; }
+setup() { osascript -e "tell application id \"$id\" to quit" >/dev/null 2>&1; sleep 1; defaults write "$id" recordSystemSound -bool "$1"; defaults write "$id" recordMicrophone -bool "$2"; open --stderr /tmp/app.log "$app"; sleep 2; }
 
 echo "An area with the Mac's sound"
 setup true false

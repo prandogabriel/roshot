@@ -82,6 +82,20 @@ struct Engine {
     newest: Option<CFRetained<CVPixelBuffer>>,
     written: Option<f64>,
     finished: bool,
+    heard: [Heard; 2],
+}
+
+/// What came in from a sound source, for the log line at the end.
+#[derive(Default, Debug)]
+#[allow(dead_code)] // Read through Debug.
+struct Heard {
+    buffers: usize,
+    /// Not in a pause, but in a format that could not be read.
+    unreadable: usize,
+    frames: usize,
+    peak: f32,
+    /// Seconds between capture and arrival, for the last buffer.
+    delay: f64,
 }
 
 struct Shared(Mutex<Engine>);
@@ -166,6 +180,7 @@ impl Engine {
                 newest: None,
                 written: None,
                 finished: false,
+                heard: Default::default(),
             })
         }
     }
@@ -206,10 +221,19 @@ impl Engine {
             let Some(clock) = &self.mic_clock else { return };
             t = unsafe { CMSyncConvertTime(t, clock.as_ref(), CMClock::host_time_clock().as_ref()) };
         }
-        if let Some(at) = self.clock.at(unsafe { t.seconds() })
-            && let Some(sound) = samples(buffer)
-        {
-            self.mixer.add(source, (at * RATE as f64).round() as u64, &sound);
+        let t = unsafe { t.seconds() };
+        let log = &mut self.heard[source as usize];
+        log.buffers += 1;
+        log.delay = host_now() - t;
+        if let Some(at) = self.clock.at(t) {
+            match samples(buffer) {
+                Some(sound) => {
+                    log.frames += sound.len();
+                    log.peak = sound.iter().flatten().fold(log.peak, |p, s| p.max(s.abs()));
+                    self.mixer.add(source, (at * RATE as f64).round() as u64, &sound);
+                }
+                None => log.unreadable += 1,
+            }
         }
         self.write_sound(false);
     }
@@ -663,6 +687,7 @@ fn finish(r: Recording, done: impl FnOnce(Result<PathBuf, String>) + 'static) {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        eprintln!("recorded {end:.1} s, system {:?}, microphone {:?}", engine.heard[0], engine.heard[1]);
         engine.write_sound(true);
         // Holds the final picture until the end.
         engine.write_newest(end - 1.0 / FPS as f64);
