@@ -144,14 +144,14 @@ check "switch turns copying off" "$(stored copyAfterCapture)" 0
 check "and on again" "$(stored copyAfterCapture)" 1
 
 echo "Record a shortcut"
-/tmp/input clickin:270,50 wait:1000 clickin:429,-298 wait:200 key:0+ctrl+opt wait:300
+/tmp/input clickin:270,50 wait:1000 clickin:429,-386 wait:200 key:0+ctrl+opt wait:300
 check "new shortcut is stored" "$(stored shortcut.area)" control+option+0
-/tmp/input clickin:429,-298 wait:200 key:20+opt+shift wait:300
+/tmp/input clickin:429,-386 wait:200 key:20+opt+shift wait:300
 screencapture -x "$out/15-settings-refused.png"
 check "a shortcut in use is refused" "$(stored shortcut.area)" control+option+0
 /tmp/input key:0 wait:200 key:53 wait:300
 check "a plain letter is refused" "$(stored shortcut.area)" control+option+0
-/tmp/input clickin:429,-210 wait:200 key:51 wait:300
+/tmp/input clickin:429,-298 wait:200 key:51 wait:300
 check "Delete clears" "$(stored shortcut.screen)" ""
 screencapture -x "$out/16-settings-recorded.png"
 /tmp/input key:13+cmd wait:800

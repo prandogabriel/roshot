@@ -8,6 +8,8 @@ mod hud;
 mod ocr;
 mod overlay;
 mod prefs;
+mod recbar;
+mod record;
 mod recorder;
 mod render;
 mod settings;

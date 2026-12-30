@@ -8,13 +8,15 @@ use crate::keys::{self, ACTIONS, Action, Shortcut};
 
 pub const COPY: &str = "copyAfterCapture";
 pub const SOUND: &str = "playSound";
+pub const RECORD_SYSTEM: &str = "recordSystemSound";
+pub const RECORD_MICROPHONE: &str = "recordMicrophone";
 pub const WELCOMED: &str = "welcomed";
 const DIR: &str = "saveFolder";
 /// Until 0.1 one switch moved all shortcuts to Command and Shift.
 const OLD_COMMAND_SHIFT: &str = "useCommandShift";
 
 fn default(key: &str) -> bool {
-    matches!(key, COPY | SOUND)
+    matches!(key, COPY | SOUND | RECORD_SYSTEM)
 }
 
 pub fn get(key: &str) -> bool {
